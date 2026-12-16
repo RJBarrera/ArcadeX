@@ -1,20 +1,22 @@
-from typing import Annotated
-import jwt
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from .catalogs import router as catalogs_router
 from .config import get_settings
-from .db import get_db
-from .models import Organization, User
-from .security import DUMMY_HASH, decode_token, issue_token, verify_password
+from .dependencies import Db, Identity, denied
+from .models import Location, Machine, MachineAssignment, MachineType, Organization, User, Zone
+from .security import DUMMY_HASH, issue_token, verify_password
 
-app = FastAPI(title='ArcadeX API', version='0.1.0')
-app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins, allow_credentials=False, allow_methods=['GET','POST'], allow_headers=['Authorization','Content-Type'])
-Db = Annotated[Session, Depends(get_db)]
-bearer = HTTPBearer(auto_error=False)
+app = FastAPI(title='ArcadeX API', version='0.2.0')
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins,
+    allow_credentials=False,
+    allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    allow_headers=['Authorization', 'Content-Type'],
+)
+app.include_router(catalogs_router)
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -25,27 +27,9 @@ class TokenResponse(BaseModel):
     token_type: str = 'bearer'
 
 
-def denied():
-    return HTTPException(status_code=401, detail='Credenciales o sesión no válidas.', headers={'WWW-Authenticate':'Bearer'})
-
-
-def current_user(db: Db, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
-    if not credentials:
-        raise denied()
-    try:
-        user_id = decode_token(credentials.credentials)
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        raise denied()
-    result = db.execute(select(User, Organization).join(Organization, User.organization_id == Organization.id).where(User.id == user_id, User.active.is_(True), Organization.active.is_(True))).one_or_none()
-    if result is None:
-        raise denied()
-    return result
-
-Identity = Annotated[tuple[User, Organization], Depends(current_user)]
-
 @app.get('/health')
 def health():
-    return {'status':'ok','version':'0.1.0'}
+    return {'status':'ok','version':'0.2.0'}
 
 @app.post('/auth/login', response_model=TokenResponse)
 def login(data: LoginRequest, db: Db):
@@ -61,7 +45,55 @@ def me(identity: Identity):
     return {'id':user.id,'name':user.name,'email':user.email,'role':user.role,'organization':{'id':org.id,'name':org.name}}
 
 @app.get('/dashboard')
-def dashboard(identity: Identity):
+def dashboard(identity: Identity, db: Db):
     _, org = identity
-    # Operational modules do not exist yet; do not report fabricated or zero data.
-    return {'organization_id':org.id,'modules':{'machines':'planned','locations':'planned','routes':'planned','collections':'planned'},'metrics':None}
+    def active_count(model):
+        return db.scalar(
+            select(func.count()).select_from(model).where(
+                model.organization_id == org.id,
+                model.active.is_(True),
+            )
+        ) or 0
+
+    active_machines = active_count(Machine)
+    assigned_machines = db.scalar(
+        select(func.count())
+        .select_from(MachineAssignment)
+        .join(Machine, Machine.id == MachineAssignment.machine_id)
+        .where(
+            MachineAssignment.organization_id == org.id,
+            MachineAssignment.ended_at.is_(None),
+            Machine.active.is_(True),
+        )
+    ) or 0
+    status_counts = {
+        status: db.scalar(
+            select(func.count()).select_from(Machine).where(
+                Machine.organization_id == org.id,
+                Machine.active.is_(True),
+                Machine.operational_status == status,
+            )
+        ) or 0
+        for status in ('operational', 'maintenance', 'out_of_service')
+    }
+    return {
+        'organization_id': org.id,
+        'modules': {
+            'machines': 'available',
+            'locations': 'available',
+            'zones': 'available',
+            'machine_types': 'available',
+            'routes': 'planned',
+            'collections': 'planned',
+        },
+        'metrics': {
+            'active_machines': active_machines,
+            'operational_machines': status_counts['operational'],
+            'maintenance_machines': status_counts['maintenance'],
+            'out_of_service_machines': status_counts['out_of_service'],
+            'unassigned_machines': active_machines - assigned_machines,
+            'active_locations': active_count(Location),
+            'active_zones': active_count(Zone),
+            'active_machine_types': active_count(MachineType),
+        },
+    }

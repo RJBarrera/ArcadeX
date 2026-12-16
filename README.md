@@ -50,12 +50,12 @@ Abre http://localhost:5173 e inicia sesión con el correo y contraseña creados 
 
 ## 3. API inicial
 
-| Método | Ruta | Acceso |
-|---|---|---|
-| GET | /health | Público, estado del proceso |
-| POST | /auth/login | Correo y contraseña |
-| GET | /auth/me | JWT Bearer |
-| GET | /dashboard | JWT Bearer |
+| Método | Ruta        | Acceso                       |
+| ------- | ----------- | ---------------------------- |
+| GET     | /health     | Público, estado del proceso |
+| POST    | /auth/login | Correo y contraseña         |
+| GET     | /auth/me    | JWT Bearer                   |
+| GET     | /dashboard  | JWT Bearer                   |
 
 Se deriva la empresa del usuario autenticado, no de parámetros enviados por el cliente. Una empresa desactivada no puede iniciar sesión ni utilizar un token existente. Las futuras consultas operativas deberán filtrar por `organization_id` y contar con pruebas de aislamiento.
 
