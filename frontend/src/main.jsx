@@ -75,7 +75,7 @@ function Workspace({user, dashboard, token, onLogout, onDataChanged}) {
     ['Máquinas activas', metrics.active_machines, Gamepad2],
     ['Establecimientos activos', metrics.active_locations, Store],
     ['En mantenimiento', metrics.maintenance_machines, Wrench],
-    ['Sin ubicación', metrics.unassigned_machines, Map]
+    ['Máquinas sin asignar', metrics.unassigned_machines, Map]
   ];
 
   function navigate(id) {
@@ -103,7 +103,7 @@ function Workspace({user, dashboard, token, onLogout, onDataChanged}) {
         <div className="metrics">{cards.map(([name, value, Icon]) => <article className="metric" key={name}><div><span>{name}</span><Icon size={21}/></div><strong>{value}</strong><small>Datos de tu empresa</small></article>)}</div>
         <section className="modules"><h2>Próximos módulos</h2><p>Estas áreas aún no están disponibles en esta fase.</p><div className="module-grid">{futureSections.map(([name, Icon, description]) => <article key={name}><span className="module-icon"><Icon size={21}/></span><div><strong>{name}</strong><p>{description}</p></div><LockKeyhole size={15} className="nav-lock"/></article>)}</div></section>
         <footer>ArcadeX · {dashboard.organization_id === user.organization.id ? 'Espacio de trabajo autenticado' : 'Sesión no disponible'}</footer>
-      </div> : <div className="main-inner"><Catalogs token={token} initialTab={selected} onDataChanged={onDataChanged}/></div>}
+      </div> : <div className="main-inner"><Catalogs key={selected} token={token} initialTab={selected} onDataChanged={onDataChanged}/></div>}
     </main>
   </div>;
 }

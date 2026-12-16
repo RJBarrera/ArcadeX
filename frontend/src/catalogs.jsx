@@ -1,13 +1,13 @@
-import {useEffect, useMemo, useState} from 'react';
-import {ArrowDownToLine, ArrowLeftRight, Crosshair, History, Plus, Search, X} from 'lucide-react';
+import {useEffect, useState} from 'react';
+import {ArrowDownToLine, ArrowLeftRight, CircleCheck, CircleOff, Crosshair, History, MapPin, Pencil, Plus, Search, X} from 'lucide-react';
 import {api} from './api';
 
 const pageSize = 25;
 const catalogTabs = [
-  ['machines', 'Máquinas', '/catalogs/machines'],
-  ['machine-types', 'Tipos de máquina', '/catalogs/machine-types'],
-  ['locations', 'Establecimientos', '/catalogs/locations'],
-  ['zones', 'Zonas', '/catalogs/zones']
+  ['machines', 'Máquinas', '/catalogs/machines', 'Administra tus equipos, su estado y sus asignaciones.', 'Nueva máquina'],
+  ['machine-types', 'Tipos de máquina', '/catalogs/machine-types', 'Organiza los tipos de máquinas de tu empresa.', 'Nuevo tipo de máquina'],
+  ['locations', 'Establecimientos', '/catalogs/locations', 'Administra los establecimientos, sus ubicaciones y comisiones.', 'Nuevo establecimiento'],
+  ['zones', 'Zonas', '/catalogs/zones', 'Organiza las zonas de operación de tu empresa.', 'Nueva zona']
 ];
 const statusNames = {
   operational: 'Operativa',
@@ -33,8 +33,14 @@ function formatDate(value) {
   return value ? new Date(value).toLocaleString('es-MX') : 'Vigente';
 }
 
+function ActionButton({icon: Icon, label, code, onClick, disabled, danger}) {
+  return <button type="button" className={`catalog-action${danger ? ' danger-text' : ''}`} title={label} aria-label={`${label}: ${code}`} onClick={onClick} disabled={disabled}>
+    <Icon size={18} aria-hidden="true"/><span>{label}</span>
+  </button>;
+}
+
 export function Catalogs({token, initialTab, onDataChanged}) {
-  const [tab, setTab] = useState(initialTab);
+  const tab = initialTab;
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -58,16 +64,10 @@ export function Catalogs({token, initialTab, onDataChanged}) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const currentTab = useMemo(() => catalogTabs.find(([id]) => id === tab) || catalogTabs[0], [tab]);
+  const currentTab = catalogTabs.find(([id]) => id === tab) || catalogTabs[0];
   const noun = currentTab[0] === 'machines' ? 'máquina' :
     currentTab[0] === 'machine-types' ? 'tipo de máquina' :
       currentTab[0] === 'locations' ? 'establecimiento' : 'zona';
-
-  useEffect(() => {
-    setTab(initialTab);
-    setForm(null);
-    setEditingId(null);
-  }, [initialTab]);
 
   useEffect(() => {
     let active = true;
@@ -311,20 +311,6 @@ export function Catalogs({token, initialTab, onDataChanged}) {
     setSearch(searchText.trim());
   }
 
-  function changeTab(nextTab) {
-    setTab(nextTab);
-    setForm(null);
-    setEditingId(null);
-    setSearch('');
-    setSearchText('');
-    setMachineStatusFilter('all');
-    setMachineTypeFilter('all');
-    setZoneFilter('all');
-    setPage(0);
-    setNotice('');
-    setError('');
-  }
-
   function renderFormFields() {
     if (tab === 'machines') {
       return <>
@@ -391,52 +377,51 @@ export function Catalogs({token, initialTab, onDataChanged}) {
   }
 
   function renderRow(item) {
+    const edit = <ActionButton icon={Pencil} label="Editar" code={item.code} onClick={() => startEdit(item)}/>;
+    const toggle = <ActionButton icon={item.active ? CircleOff : CircleCheck} label={item.active ? 'Dar de baja' : 'Reactivar'} code={item.code} disabled={busy} onClick={() => toggleActive(item)}/>;
     if (tab === 'machines') {
       return <tr key={item.id}>
-        <td><strong>{item.code}</strong></td>
-        <td>{item.machine_type.name}</td>
-        <td><span className={`catalog-status ${statusClass(item.operational_status)}`}>{statusNames[item.operational_status]}</span></td>
-        <td>{item.current_assignment?.location.name || 'Sin ubicación'}</td>
-        <td><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activa' : 'Inactiva'}</span></td>
-        <td className="catalog-actions">
-          <button type="button" className="text-button" onClick={() => startEdit(item)}>Editar</button>
+        <td data-label="Código"><strong>{item.code}</strong></td>
+        <td data-label="Tipo">{item.machine_type.name}</td>
+        <td data-label="Estado operativo"><span className={`catalog-status ${statusClass(item.operational_status)}`}>{statusNames[item.operational_status]}</span></td>
+        <td data-label="Ubicación actual">{item.current_assignment?.location.name || 'Sin ubicación'}</td>
+        <td data-label="Registro"><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activa' : 'Inactiva'}</span></td>
+        <td data-label="Acciones"><div className="catalog-actions">
+          {edit}
           {item.active && (item.current_assignment
-            ? <><button type="button" className="text-button" onClick={() => setAssignment({kind: 'transfer', machine: item})}><ArrowLeftRight size={14}/>Trasladar</button><button type="button" className="text-button danger-text" onClick={() => withdraw(item)}><ArrowDownToLine size={14}/>Retirar</button></>
-            : <button type="button" className="text-button" onClick={() => setAssignment({kind: 'assign', machine: item})}>Asignar</button>)}
-          <button type="button" className="icon-button" aria-label={`Ver historial de ${item.code}`} onClick={() => showHistory(item)}><History size={16}/></button>
-          <button type="button" className="text-button" disabled={busy} onClick={() => toggleActive(item)}>{item.active ? 'Dar de baja' : 'Reactivar'}</button>
-        </td>
+            ? <><ActionButton icon={ArrowLeftRight} label="Trasladar" code={item.code} onClick={() => setAssignment({kind: 'transfer', machine: item})}/><ActionButton icon={ArrowDownToLine} label="Retirar" code={item.code} onClick={() => withdraw(item)} danger/></>
+            : <ActionButton icon={MapPin} label="Asignar" code={item.code} onClick={() => setAssignment({kind: 'assign', machine: item})}/>)}
+          <ActionButton icon={History} label="Ver historial" code={item.code} onClick={() => showHistory(item)}/>
+          {toggle}
+        </div></td>
       </tr>;
     }
     if (tab === 'locations') {
       return <tr key={item.id}>
-        <td><strong>{item.code}</strong></td><td>{item.name}</td>
-        <td>{item.zone?.name || 'Sin zona'}</td>
-        <td>{item.latitude == null ? 'Sin coordenadas' : `${item.latitude}, ${item.longitude}`}</td>
-        <td>{Number(item.commission_percent).toLocaleString('es-MX')}%</td>
-        <td><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activo' : 'Inactivo'}</span></td>
-        <td className="catalog-actions"><button type="button" className="text-button" onClick={() => startEdit(item)}>Editar</button><button type="button" className="text-button" disabled={busy} onClick={() => toggleActive(item)}>{item.active ? 'Dar de baja' : 'Reactivar'}</button></td>
+        <td data-label="Código"><strong>{item.code}</strong></td><td data-label="Establecimiento">{item.name}</td>
+        <td data-label="Zona">{item.zone?.name || 'Sin zona'}</td>
+        <td data-label="Coordenadas">{item.latitude == null ? 'Sin coordenadas' : `${item.latitude}, ${item.longitude}`}</td>
+        <td data-label="Comisión">{Number(item.commission_percent).toLocaleString('es-MX')}%</td>
+        <td data-label="Registro"><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activo' : 'Inactivo'}</span></td>
+        <td data-label="Acciones"><div className="catalog-actions">{edit}{toggle}</div></td>
       </tr>;
     }
     return <tr key={item.id}>
-      <td><strong>{item.code}</strong></td><td>{item.name}</td><td>{item.description || '—'}</td>
-      <td><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activo' : 'Inactivo'}</span></td>
-      <td className="catalog-actions"><button type="button" className="text-button" onClick={() => startEdit(item)}>Editar</button><button type="button" className="text-button" disabled={busy} onClick={() => toggleActive(item)}>{item.active ? 'Dar de baja' : 'Reactivar'}</button></td>
+      <td data-label="Código"><strong>{item.code}</strong></td><td data-label="Nombre">{item.name}</td><td data-label="Descripción">{item.description || '—'}</td>
+      <td data-label="Estado"><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activo' : 'Inactivo'}</span></td>
+      <td data-label="Acciones"><div className="catalog-actions">{edit}{toggle}</div></td>
     </tr>;
   }
 
   return <section className="catalog-view">
     <div className="catalog-heading">
-      <div><p className="eyebrow">OPERACIÓN</p><h1>Catálogos operativos</h1><p>Administra tipos, zonas, establecimientos y máquinas de tu empresa.</p></div>
-      {!form && <button type="button" className="primary catalog-create" onClick={startCreate}><Plus size={18}/>Nuevo registro</button>}
-    </div>
-    <div className="catalog-tabs" role="tablist" aria-label="Catálogos">
-      {catalogTabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'catalog-tab selected' : 'catalog-tab'} onClick={() => changeTab(id)}>{label}</button>)}
+      <div><p className="eyebrow">OPERACIÓN</p><h1>{currentTab[1]}</h1><p>{currentTab[3]}</p></div>
+      {!form && <button type="button" className="primary catalog-create" onClick={startCreate}><Plus size={18}/>{currentTab[4]}</button>}
     </div>
     {error && <p className="catalog-alert" role="alert">{error}</p>}
     {notice && <p className="catalog-notice" role="status">{notice}</p>}
     {form && <form className="catalog-form" onSubmit={save}>
-      <div className="catalog-form-heading"><h2>{editingId ? 'Editar' : 'Nuevo'} {noun}</h2><button type="button" className="icon-button" aria-label="Cerrar formulario" onClick={() => setForm(null)}><X size={18}/></button></div>
+      <div className="catalog-form-heading"><h2>{editingId ? `Editar ${noun}` : currentTab[4]}</h2><button type="button" className="icon-button" aria-label="Cerrar formulario" onClick={() => setForm(null)}><X size={18}/></button></div>
       <div className="catalog-form-grid">{renderFormFields()}</div>
       {tab === 'machines' && !machineTypes.some(item => item.active) && <p className="catalog-hint">Crea primero un tipo de máquina activo para poder registrar equipos.</p>}
       {tab === 'locations' && <p className="catalog-hint">Las coordenadas se pueden omitir o capturar juntas. El navegador solicitará permiso al usar GPS.</p>}
