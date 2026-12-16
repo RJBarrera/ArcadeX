@@ -116,6 +116,7 @@ export function ArcadeMap({token, onNavigate, onDataChanged}) {
   const [error, setError] = useState('');
   const [tileError, setTileError] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [routeLocations, setRouteLocations] = useState([]);
   const mapSection = useRef(null);
 
   useEffect(() => {
@@ -188,7 +189,7 @@ export function ArcadeMap({token, onNavigate, onDataChanged}) {
   }
 
   return <section className="maps-view">
-    <div className="catalog-heading"><div><p className="eyebrow">OPERACIÓN</p><h1>ArcadeX Maps</h1><p>Ubicaciones y máquinas de tu empresa.</p></div><button className="primary catalog-create" onClick={() => {setCreating(true); setEditing(false); setSelected(null); setPending(null);}}><Plus size={18} aria-hidden="true"/> Nuevo establecimiento</button></div>
+    <div className="catalog-heading"><div><p className="eyebrow">OPERACIÓN</p><h1>ArcadeX Maps</h1><p>Ubicaciones y máquinas de tu empresa.</p></div><div className="map-heading-actions"><button className="secondary" disabled={!routeLocations.length} onClick={() => onNavigate('routes', {locationIds:routeLocations})}>Crear ruta ({routeLocations.length})</button><button className="primary catalog-create" onClick={() => {setCreating(true); setEditing(false); setSelected(null); setPending(null);}}><Plus size={18} aria-hidden="true"/> Nuevo establecimiento</button></div></div>
     {error && <p className="catalog-alert" role="alert">{error}</p>}
     {tileError && <p className="catalog-alert" role="alert">No se pudo cargar la cartografía. Los catálogos y la captura manual siguen disponibles.</p>}
     {loading && <p role="status">Cargando ubicaciones…</p>}
@@ -240,6 +241,7 @@ export function ArcadeMap({token, onNavigate, onDataChanged}) {
             <ul>{selectedLocation.machines.map(machine => <li key={machine.id}>{machine.code} · {machine.type} · {statusNames[machine.operational_status]}{!selectedLocation.matched_machine_ids.includes(machine.id) && ' (fuera del filtro)'}</li>)}</ul>
             <button className="secondary" onClick={() => onNavigate('locations', {search: selectedLocation.code})}>Ver establecimiento</button>
             <button className="secondary" onClick={() => {setEditing(true); setCreating(false); setPending(selectedLocation.latitude == null ? null : [String(selectedLocation.latitude), String(selectedLocation.longitude)]);}}>Editar ubicación</button>
+            {selectedLocation.latitude != null && <label className="map-route-choice"><input type="checkbox" checked={routeLocations.includes(selectedLocation.id)} onChange={e => setRouteLocations(current => e.target.checked ? [...current,selectedLocation.id] : current.filter(id => id !== selectedLocation.id))}/> Añadir a nueva ruta</label>}
             {selectedLocation.latitude != null && <a className="secondary" href={`https://www.openstreetmap.org/directions?to=${encodeURIComponent(`${selectedLocation.latitude},${selectedLocation.longitude}`)}`} target="_blank" rel="noopener noreferrer">Cómo llegar</a>}
           </div> : <div className="map-panel-heading"><h2>Establecimientos</h2><span>{items.length}</span></div>}
           <div className="map-panel-list">{items.length === 0 && <p>No hay resultados para los filtros seleccionados.</p>}{[true, false].map(hasCoordinates => {

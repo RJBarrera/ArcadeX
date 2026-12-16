@@ -4,11 +4,12 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 
 ## Estado actual
 
-* Línea actual: v0.3 — ArcadeX Maps.
+* Línea actual: v0.4 — Smart Routes.
 * Fase 1: implementada; instalación local del frontend y configuración de PostgreSQL en Railway reportadas por el usuario. Validación integral contra Railway pendiente de confirmación.
 * Fase 2: validación funcional confirmada por el usuario; migración Railway confirmada. Persisten las limitaciones técnicas indicadas abajo.
-* Fase 3: implementación local v0.3 en validación; aceptación del usuario pendiente.
-* Fases 4–10: planificadas.
+* Fase 3: usuario autorizó avanzar desde v0.3 y sus ajustes visuales; límites técnicos permanecen.
+* Fase 4: implementación local v0.4 con validación parcial; aceptación del usuario pendiente.
+* Fases 5–10: planificadas.
 
 ## Fases
 
@@ -16,8 +17,8 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 | --------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | 1 · v0.1 | Infraestructura, organizaciones, usuarios, autenticación y workspace inicial                           | Implementada; validación local parcial                                      |
 | 2 · v0.2 | Tipos, zonas, establecimientos, máquinas, asignaciones e indicadores operativos                        | Validación funcional confirmada por usuario; límites técnicos pendientes |
-| 3 · v0.3 | ArcadeX Maps: mapa, marcadores por establecimiento, fichas, filtros y selección de coordenadas         | Implementada localmente; aceptación y validación integral pendientes |
-| 4         | Smart Routes: rutas configurables, orden de paradas, estimación de trayectos y visitas                 | Planificada                                                                  |
+| 3 · v0.3 | ArcadeX Maps: mapa, marcadores por establecimiento, fichas, filtros y selección de coordenadas         | Usuario autorizó avanzar; límites técnicos documentados |
+| 4 · v0.4 | Smart Routes: rutas configurables, orden de paradas, estimación de trayectos y visitas                 | Implementación local; validación parcial y aceptación pendientes |
 | 5         | Cortes, recolección de efectivo, comisiones, gastos y cierre de jornada                                | Planificada                                                                  |
 | 6         | Dashboard financiero, rentabilidad por máquina/ubicación/zona, recuperación de inversión y reportes | Planificada                                                                  |
 | 7         | Inventario, reposiciones, mantenimiento, incidencias y QR                                               | Planificada                                                                  |
@@ -60,8 +61,14 @@ El orden y la numeración de versiones futuras pueden ajustarse con autorizació
 
 * Mapa Leaflet/OpenStreetMap, agrupación, filtros, métricas multiempresa, fichas y captura de coordenadas integrados sin migración nueva.
 * Ajuste visual: indicadores compactos, clusters semánticos, controles con iconos y panel responsive de establecimientos.
-* 9 pruebas backend en SQLite y build frontend correctos; navegador local con API y GPS simulados comprobó captura y vista móvil. La aceptación del usuario y las comprobaciones integrales con datos reales quedan pendientes.
+* 9 pruebas backend en SQLite y build frontend correctos; navegador local con API y GPS simulados comprobó captura y vista móvil. El usuario autorizó avanzar; las comprobaciones integrales con datos reales quedan pendientes.
 * No se validaron concurrencia ni restricciones específicas en PostgreSQL aislado; SQLite no las sustituye. GPS físico, proveedor real y pruebas móviles integrales requieren verificación adicional.
+
+## Avance de Fase 4
+
+* Rutas, constructor, instantáneas de recorrido, visitas con historial de acciones, dashboard y proveedor vial opcional integrados. Sin proveedor se conserva el recorrido manual.
+* Migración incremental probada con upgrade/downgrade/re-upgrade en SQLite aislado; 10 pruebas backend y build frontend correctos. Navegador probado con API y datos locales aislados en escritorio y móvil.
+* Pendientes: PostgreSQL aislado y concurrencia real, proveedor OpenRouteService real con clave y aceptación del usuario. No se ejecutó migración en Railway.
 
 ## Deuda técnica conocida
 

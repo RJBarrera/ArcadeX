@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(min_length=32)
     cors_origins: list[str] = ['http://localhost:5173']
     access_token_minutes: int = Field(default=60, ge=5, le=1440)
+    ors_api_key: str = ''
 
     @field_validator('jwt_secret')
     @classmethod

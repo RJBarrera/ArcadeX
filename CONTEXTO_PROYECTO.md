@@ -6,17 +6,18 @@ Documento de referencia para comprender el estado actual del proyecto antes de m
 
 ArcadeX es una aplicación web de administración para la operación de máquinas recreativas y actividades en campo. Es multiempresa, presenta la interfaz en español y mantiene la identidad visual oscura de SaaS.
 
-El estado implementado corresponde a **v0.3 — Fase 3, ArcadeX Maps**:
+El estado implementado corresponde a **v0.4 — Fase 4, Smart Routes**:
 
 - Login y sesión JWT conservados de v0.1.
 - Catálogos por empresa de tipos de máquina, zonas, establecimientos y máquinas.
 - Bajas lógicas/reactivación, búsquedas, filtros y paginación.
 - Coordenadas opcionales de establecimientos, captura GPS con permiso del navegador y comisión configurable.
 - Asignación, traslado y retiro de máquinas con historial.
-- Dashboard con conteos reales de los catálogos; visitas, rutas, cortes e ingresos permanecen pendientes.
+- Dashboard con conteos reales de catálogos y recorridos; cortes e ingresos permanecen pendientes.
 - Mapa con establecimientos activos, agrupación, filtros, indicadores y edición de coordenadas sin tablas adicionales.
+- Rutas guardadas, ejecución con paradas históricas, visitas, omisiones, recuperación y consulta de historial.
 
-La migración `0002_operational_catalogs` está integrada y se validó con SQLite aislado. El usuario confirmó su ejecución en Railway y la validación funcional de Fase 2. No se ejecutó una prueba PostgreSQL aislada de concurrencia; la aceptación de Fase 3 está pendiente.
+El usuario confirmó la migración `0002_operational_catalogs` en Railway y autorizó avanzar desde Fase 3. La migración `e72ba7faa288` solo se probó en SQLite aislado; no se ejecutó en Railway. No se validó concurrencia en PostgreSQL aislado; la aceptación de Fase 4 está pendiente.
 
 ## 2. Mapa del repositorio
 
@@ -27,6 +28,8 @@ La migración `0002_operational_catalogs` está integrada y se validó con SQLit
 │   │   ├── main.py              # FastAPI: rutas, validación de sesión y dashboard
 │   │   ├── catalogs.py          # API protegida para catálogos y asignaciones
 │   │   ├── maps.py              # Agregación geográfica protegida por empresa
+│   │   ├── routes.py            # Rutas, ejecuciones, visitas e historial
+│   │   ├── route_engine.py      # Cálculo vial y optimización opcionales
 │   │   ├── dependencies.py      # Dependencias reutilizables de identidad y sesión SQL
 │   │   ├── models.py            # Modelos SQLAlchemy de Organization y User
 │   │   ├── db.py                # Engine, Base y sesiones SQLAlchemy
@@ -36,7 +39,8 @@ La migración `0002_operational_catalogs` está integrada y se validó con SQLit
 │   │   ├── env.py               # Integración de Alembic con metadatos SQLAlchemy
 │   │   └── versions/
 │   │       ├── 0001_identity.py # Esquema inicial de organizaciones y usuarios
-│   │       └── 0002_operational_catalogs.py # Catálogos e historial de asignaciones
+│   │       ├── 0002_operational_catalogs.py # Catálogos e historial de asignaciones
+│   │       └── e72ba7faa288_smart_routes.py # Rutas y visitas
 │   ├── scripts/
 │   │   └── create_owner.py      # Alta interactiva de empresa y administrador
 │   ├── tests/
@@ -52,6 +56,8 @@ La migración `0002_operational_catalogs` está integrada y se validó con SQLit
 │   │   ├── maps.jsx             # Mapa, filtros, fichas y edición de coordenadas
 │   │   ├── map-common.jsx       # Proveedores cartográficos y selector reutilizable
 │   │   ├── maps.css             # Estilos del mapa y selector
+│   │   ├── routes.jsx           # Constructor y ejecución de recorridos
+│   │   ├── routes.css           # Estilos de Smart Routes
 │   │   ├── api.js               # Cliente HTTP común
 │   │   └── style.css            # Sistema visual y responsive
 │   ├── index.html               # Documento inicial en español
@@ -117,24 +123,30 @@ El panel autenticado muestra:
 
 - Organización activa y administrador conectado.
 - Navegación lateral de operación y encabezado `Workspace / Inicio`.
-- Saludo personalizado, versión `v0.3 · ArcadeX Maps` y mensaje de catálogos disponibles.
+- Saludo personalizado, versión `v0.4 · Smart Routes` y accesos rápidos a rutas y recorridos.
 - Indicadores consultados desde la base: máquinas activas, establecimientos activos, máquinas en mantenimiento y máquinas sin ubicación.
-- Una cuadrícula de próximos módulos (Rutas, Cortes, Inventario, Mantenimiento y Finanzas), todavía bloqueados.
+- Una cuadrícula de próximos módulos (Cortes, Inventario, Mantenimiento y Finanzas), todavía bloqueados.
 - Pie de página que contrasta el identificador de organización devuelto por el dashboard con la organización de `/auth/me`.
 
 El backend cuenta registros activos por organización y calcula estados operativos y máquinas sin asignación. Visitas e ingresos no se presentan como ceros ni como métricas disponibles.
 
 ### Navegación y módulos anunciados
 
-La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos, Zonas y Mapa. Las áreas futuras se conservan como entradas visuales bloqueadas con candado.
+La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos, Zonas, Mapa y Rutas. Las áreas futuras se conservan como entradas visuales bloqueadas con candado.
 
-Visitas/rutas, cortes, inventario de premios/refacciones, reparaciones, ingresos y gastos continúan fuera de alcance. Las comisiones se almacenan por establecimiento, pero aún no se procesan en cortes o finanzas.
+Cortes, inventario de premios/refacciones, reparaciones, ingresos y gastos continúan fuera de alcance. Las comisiones se almacenan por establecimiento, pero aún no se procesan en cortes o finanzas.
 
 ### ArcadeX Maps
 
 Los indicadores muestran totales generales de empresa; la búsqueda y filtros restringen establecimientos y máquinas coincidentes sin alterar sus totales ni el color del marcador. Rojo prevalece sobre amarillo y turquesa; gris representa ausencia de máquinas. Solo se incluyen asignaciones vigentes de máquinas y establecimientos activos. Las ubicaciones sin coordenadas se consultan en el panel y no generan marcadores. GPS, selección en mapa y entrada manual permiten capturar coordenadas; guardar una edición solicita confirmación y utiliza el CRUD existente. La cartografía y su privacidad se describen en README.
 
 La vista utiliza métricas compactas, controles accesibles con iconos y panel plegable en móvil. Los clusters muestran el número de establecimientos y toman el color más crítico de sus marcadores; el panel destaca la selección e indica el estado resumido de cada establecimiento.
+
+### Smart Routes
+
+Las rutas guardan paradas únicas ordenadas y puntos opcionales de inicio y retorno. Al iniciar se validan nuevamente y se copian nombre, código, dirección y coordenadas a visitas independientes; cambios posteriores no alteran la ejecución. Los eventos registran usuario y fecha de visitas, omisiones y recuperaciones. La ejecución activa se recupera desde el historial o dashboard. Las máquinas mostradas son las asignaciones actuales. Los indicadores y filtros diarios usan UTC.
+
+El backend consulta OpenRouteService solo si existe `ORS_API_KEY`; envía coordenadas, no códigos ni nombres. El cálculo tiene tiempo de espera y límite de 50 paradas; ante fallos se permite operación manual con línea aproximada identificada. La optimización heurística conserva los extremos, compara tiempos y requiere confirmación. No hay tráfico en tiempo real.
 
 ### Endpoints disponibles
 
@@ -145,6 +157,9 @@ La vista utiliza métricas compactas, controles accesibles con iconos y panel pl
 | `GET` | `/auth/me` | Requiere Bearer JWT. Devuelve identidad, rol y organización, nunca el hash de contraseña. |
 | `GET` | `/dashboard` | Requiere Bearer JWT. Devuelve `organization_id`, módulos disponibles/planeados e indicadores operativos reales. |
 | `GET` | `/maps/locations` | Requiere Bearer JWT. Devuelve ubicaciones activas sin paginación, agregaciones generales, máquinas vigentes, zonas y tipos; admite `search`, `zone_id`, `machine_type_id` y `operational_status`. |
+| `GET`, `POST`, `PUT`, `PATCH` | `/routes` | Rutas multiempresa, paradas ordenadas, bajas y reactivación. |
+| `GET`, `POST` | `/routes/runs`, `/routes/{id}/start`, `/routes/runs/{id}/visits/{id}`, `/routes/runs/{id}/finish` | Historial, instantáneas, transiciones de visita y finalización/cancelación. |
+| `POST` | `/route-engine/calculate`, `/route-engine/optimize` | Cálculo vial y sugerencia opcionales; clave exclusiva del backend. |
 | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `PATCH /{id}` | `/catalogs/machine-types`, `/catalogs/zones`, `/catalogs/locations`, `/catalogs/machines` | CRUD multiempresa. PATCH cambia únicamente `active` para baja lógica/reactivación. Las listas admiten búsqueda, filtro de estado, `limit` y `offset`; ubicaciones filtran por zona y máquinas por tipo/estado operativo. |
 | `POST` | `/catalogs/machines/{id}/assignment` | Asigna una máquina sin ubicación a un establecimiento activo. |
 | `POST` | `/catalogs/machines/{id}/transfer` | Cierra la asignación vigente y crea una nueva, en una operación transaccional. |
@@ -248,17 +263,17 @@ El script de alta solicita empresa, administrador, correo y contraseña por cons
 
 Verificación realizada durante este análisis:
 
-- Backend: `9 passed` en pytest contra SQLite aislado.
+- Backend: `10 passed` en pytest contra SQLite aislado, incluidos rutas y proveedor simulado.
 - Frontend: `npm run build` completó correctamente con Vite.
 - La migración 0002 completó upgrade/downgrade/re-upgrade y `alembic check` en SQLite aislado. SQLite no pudo reflejar los índices por expresión durante la comparación automática.
 - Pytest emitió una advertencia deprecatoria de Starlette sobre el uso de httpx con su `TestClient`; no impidió las pruebas.
 
-El usuario confirmó la aplicación exitosa de la migración en Railway; esta sesión no consultó directamente la base. No se probó PostgreSQL aislado para concurrencia. Navegador integrado: pruebas locales con API y GPS simulados, captura de coordenadas y vista móvil; no sustituyen GPS físico, proveedor real ni pruebas integrales. GPS requiere permiso del usuario.
+El usuario confirmó la migración anterior en Railway; esta sesión no consultó directamente esa base. La migración de Fase 4 se probó con upgrade/downgrade/re-upgrade en SQLite aislado. No se probó PostgreSQL aislado para concurrencia. Navegador integrado: recorrido de creación, recuperación, visitas y finalización con API y datos locales aislados; vista móvil comprobada. No se probó el proveedor real ni GPS físico.
 
 ## 9. Límites y puntos de atención para siguientes cambios
 
 1. **Crecimiento de interfaz:** el shell/sesión están en `main.jsx` y el CRUD compartido en `catalogs.jsx`; si cada catálogo adquiere flujos propios, separar las vistas sin cambiar el contrato de sesión.
-2. **Métricas futuras:** los conteos de catálogos son reales; no añadir visitas o ingresos como ceros mientras sus módulos no existan.
+2. **Métricas futuras:** catálogos y visitas usan conteos reales; no añadir ingresos como ceros mientras ese módulo no exista.
 3. **Aislamiento multiempresa:** implementar filtros por organización en cada nueva consulta y probar acceso cruzado entre empresas.
 4. **Cambios de esquema:** añadir modelos y una migración Alembic correspondiente; no depender de creación automática de tablas.
 5. **Permisos:** el campo `role` existe, pero no gobierna autorización. Definir políticas antes de introducir roles o acciones administrativas.

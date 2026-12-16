@@ -7,6 +7,7 @@ import {
 import {api} from './api';
 import {Catalogs} from './catalogs';
 import {ArcadeMap} from './maps';
+import {SmartRoutes} from './routes';
 import './style.css';
 import './catalogs.css';
 
@@ -16,10 +17,10 @@ const navigation = [
   ['machine-types', 'Tipos de máquina', Tags, 'Catálogo de tipos'],
   ['locations', 'Establecimientos', Store, 'Puntos de operación'],
   ['zones', 'Zonas', Map, 'Zonas de operación'],
-  ['map', 'Mapa', Map, 'Ubicaciones geográficas']
+  ['map', 'Mapa', Map, 'Ubicaciones geográficas'],
+  ['routes', 'Rutas', Route, 'Planeación de visitas']
 ];
 const futureSections = [
-  ['Rutas', Route, 'Planeación de visitas'],
   ['Cortes', Banknote, 'Registro de efectivo y comisiones'],
   ['Inventario', Package, 'Premios y refacciones'],
   ['Mantenimiento', Wrench, 'Incidencias y reparaciones'],
@@ -55,7 +56,7 @@ function Login({onLogin}) {
     <section className="login-intro">
       <Brand/>
       <div><p className="eyebrow">CONTROL OPERATIVO</p><h1>Tu negocio.<br/>En un solo lugar.</h1><p>Gestiona tus equipos, establecimientos y recorridos desde una plataforma centralizada.</p><div className="intro-features"><span><Map size={18}/> Mapa de operaciones</span><span><Gamepad2 size={18}/> Control de máquinas</span><span><BarChart3 size={18}/> Inteligencia financiera</span></div></div>
-      <small>ArcadeX · Versión 0.3</small>
+      <small>ArcadeX · Versión 0.4</small>
     </section>
     <section className="login-area"><form className="login-form" onSubmit={submit}>
       <div className="login-mobile"><Brand/></div><div className="logo"><LockKeyhole size={23}/></div><h2>Iniciar sesión</h2><p>Accede a tu espacio de trabajo.</p>
@@ -77,7 +78,12 @@ function Workspace({user, dashboard, token, onLogout, onDataChanged}) {
     ['Máquinas activas', metrics.active_machines, Gamepad2],
     ['Establecimientos activos', metrics.active_locations, Store],
     ['En mantenimiento', metrics.maintenance_machines, Wrench],
-    ['Máquinas sin asignar', metrics.unassigned_machines, Map]
+    ['Máquinas sin asignar', metrics.unassigned_machines, Map],
+    ['Rutas activas', metrics.active_routes, Route],
+    ['Recorridos en curso', metrics.runs_in_progress, Route],
+    ['Recorridos finalizados hoy', metrics.runs_completed_today, CircleCheck],
+    ['Visitas realizadas hoy', metrics.visits_today, Store],
+    ['Paradas pendientes', metrics.pending_visits, Map]
   ];
 
   function navigate(id, intent = null) {
@@ -101,12 +107,12 @@ function Workspace({user, dashboard, token, onLogout, onDataChanged}) {
     <main className="content">
       <header className="topbar"><button className="menu" aria-label={open ? 'Cerrar menú' : 'Abrir menú'} onClick={() => setOpen(!open)}>{open ? <X/> : <Menu/>}</button><span className="crumb">Workspace / {selectedLabel}</span><div className="profile"><span className="org-avatar">{user.name.slice(0, 1).toUpperCase()}</span><div><strong>{user.name}</strong><small>Administrador</small></div></div></header>
       {selected === 'home' ? <div className="main-inner">
-        <div className="welcome"><div><p className="eyebrow">RESUMEN GENERAL</p><h1>Hola, {user.name.split(' ')[0]}</h1><p>Tu operación está lista para administrar.</p></div><span className="version">v0.3 · ArcadeX Maps</span></div>
-        <section className="ready"><CircleCheck size={24}/><div><strong>Catálogos operativos disponibles</strong><p>Los indicadores reflejan los registros activos de tu empresa. Las visitas y los ingresos seguirán pendientes hasta sus fases correspondientes.</p></div></section>
+        <div className="welcome"><div><p className="eyebrow">RESUMEN GENERAL</p><h1>Hola, {user.name.split(' ')[0]}</h1><p>Tu operación está lista para administrar.</p></div><span className="version">v0.4 · Smart Routes</span></div>
+        <section className="ready"><CircleCheck size={24}/><div><strong>Operación disponible</strong><p>Los indicadores reflejan los registros activos de tu empresa. Los ingresos siguen pendientes.</p><button className="secondary" onClick={() => navigate('routes')}>Smart Routes</button> {metrics.runs_in_progress > 0 && <button className="secondary" onClick={() => navigate('routes', {activeRun:true})}>Continuar recorrido</button>}</div></section>
         <div className="metrics">{cards.map(([name, value, Icon]) => <article className="metric" key={name}><div><span>{name}</span><Icon size={21}/></div><strong>{value}</strong><small>Datos de tu empresa</small></article>)}</div>
         <section className="modules"><h2>Próximos módulos</h2><p>Estas áreas aún no están disponibles en esta fase.</p><div className="module-grid">{futureSections.map(([name, Icon, description]) => <article key={name}><span className="module-icon"><Icon size={21}/></span><div><strong>{name}</strong><p>{description}</p></div><LockKeyhole size={15} className="nav-lock"/></article>)}</div></section>
         <footer>ArcadeX · {dashboard.organization_id === user.organization.id ? 'Espacio de trabajo autenticado' : 'Sesión no disponible'}</footer>
-      </div> : selected === 'map' ? <div className="main-inner"><ArcadeMap token={token} onNavigate={navigate} onDataChanged={onDataChanged}/></div> : <div className="main-inner"><Catalogs key={selected} token={token} initialTab={selected} initialLocation={locationIntent} onLocationSaved={() => navigate('map')} onDataChanged={onDataChanged}/></div>}
+      </div> : selected === 'map' ? <div className="main-inner"><ArcadeMap token={token} onNavigate={navigate} onDataChanged={onDataChanged}/></div> : selected === 'routes' ? <div className="main-inner"><SmartRoutes token={token} initialIntent={locationIntent} onDataChanged={onDataChanged}/></div> : <div className="main-inner"><Catalogs key={selected} token={token} initialTab={selected} initialLocation={locationIntent} onLocationSaved={() => navigate('map')} onDataChanged={onDataChanged}/></div>}
     </main>
   </div>;
 }

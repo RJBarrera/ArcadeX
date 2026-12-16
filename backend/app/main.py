@@ -1,3 +1,4 @@
+from datetime import datetime, time, timedelta, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field
@@ -6,10 +7,12 @@ from .catalogs import router as catalogs_router
 from .config import get_settings
 from .dependencies import Db, Identity, denied
 from .maps import router as maps_router
-from .models import Location, Machine, MachineAssignment, MachineType, Organization, User, Zone
+from .routes import router as routes_router
+from .route_engine import router as route_engine_router
+from .models import Location, Machine, MachineAssignment, MachineType, Organization, Route, RouteRun, User, Visit, Zone
 from .security import DUMMY_HASH, issue_token, verify_password
 
-app = FastAPI(title='ArcadeX API', version='0.3.0')
+app = FastAPI(title='ArcadeX API', version='0.4.0')
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -19,6 +22,8 @@ app.add_middleware(
 )
 app.include_router(catalogs_router)
 app.include_router(maps_router)
+app.include_router(routes_router)
+app.include_router(route_engine_router)
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -31,7 +36,7 @@ class TokenResponse(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status':'ok','version':'0.3.0'}
+    return {'status':'ok','version':'0.4.0'}
 
 @app.post('/auth/login', response_model=TokenResponse)
 def login(data: LoginRequest, db: Db):
@@ -78,6 +83,18 @@ def dashboard(identity: Identity, db: Db):
         ) or 0
         for status in ('operational', 'maintenance', 'out_of_service')
     }
+    today = datetime.combine(datetime.now(timezone.utc).date(), time.min, tzinfo=timezone.utc)
+    runs_in_progress = db.scalar(select(func.count()).select_from(RouteRun).where(
+        RouteRun.organization_id == org.id, RouteRun.status == 'in_progress')) or 0
+    completed_today = db.scalar(select(func.count()).select_from(RouteRun).where(
+        RouteRun.organization_id == org.id, RouteRun.status == 'completed',
+        RouteRun.finished_at >= today, RouteRun.finished_at < today + timedelta(days=1))) or 0
+    visits_today = db.scalar(select(func.count()).select_from(Visit).where(
+        Visit.organization_id == org.id, Visit.status == 'visited',
+        Visit.visited_at >= today, Visit.visited_at < today + timedelta(days=1))) or 0
+    pending_visits = db.scalar(select(func.count()).select_from(Visit).join(
+        RouteRun, (RouteRun.id == Visit.run_id) & (RouteRun.organization_id == Visit.organization_id)
+    ).where(Visit.organization_id == org.id, Visit.status == 'pending', RouteRun.status == 'in_progress')) or 0
     return {
         'organization_id': org.id,
         'modules': {
@@ -85,7 +102,7 @@ def dashboard(identity: Identity, db: Db):
             'locations': 'available',
             'zones': 'available',
             'machine_types': 'available',
-            'routes': 'planned',
+            'routes': 'available',
             'collections': 'planned',
         },
         'metrics': {
@@ -97,5 +114,10 @@ def dashboard(identity: Identity, db: Db):
             'active_locations': active_count(Location),
             'active_zones': active_count(Zone),
             'active_machine_types': active_count(MachineType),
+            'active_routes': active_count(Route),
+            'runs_in_progress': runs_in_progress,
+            'runs_completed_today': completed_today,
+            'visits_today': visits_today,
+            'pending_visits': pending_visits,
         },
     }

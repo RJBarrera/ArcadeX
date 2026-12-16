@@ -1,6 +1,6 @@
-# ArcadeX v0.3 — Catálogos y ArcadeX Maps
+# ArcadeX v0.4 — Smart Routes
 
-Sistema multiempresa de administración de máquinas recreativas, catálogos, asignaciones y visualización geográfica.
+Sistema multiempresa de administración de máquinas recreativas, catálogos, mapa y recorridos operativos.
 
 ## Requisitos
 
@@ -50,6 +50,8 @@ Abre http://localhost:5173 e inicia sesión con el correo y contraseña creados 
 
 ArcadeX Maps usa Leaflet y teselas de OpenStreetMap con atribución. Opcionalmente se puede configurar otro proveedor al compilar con `VITE_MAP_TILE_URL` (plantilla `{z}/{x}/{y}`), `VITE_MAP_TILE_ATTRIBUTION` y `VITE_MAP_TILE_NAME`. Las dos primeras deben estar definidas para habilitarlo. El proveedor debe permitir el uso previsto y su atribución debe ser correcta. Las teselas revelan la IP y el área visualizada al proveedor; no se envían nombres, códigos ni datos comerciales. GPS requiere permiso y un contexto seguro del navegador.
 
+Smart Routes usa opcionalmente `ORS_API_KEY` **solo en el backend**, suministrada como variable de entorno o configurada por el administrador en su entorno privado. OpenRouteService recibe las coordenadas solicitadas y la IP del servidor, no nombres ni códigos. Revisa sus límites y condiciones de uso. Sin clave o si el servicio falla, las rutas manuales siguen disponibles y la línea recta se identifica como aproximada. El cálculo admite hasta 50 paradas; rutas mayores pueden ejecutarse manualmente. La optimización es una sugerencia heurística que conserva el primer y último punto y no promete el óptimo global. Las estimaciones no incluyen tráfico en tiempo real.
+
 ## 3. API principal
 
 | Método | Ruta        | Acceso                       |
@@ -59,6 +61,10 @@ ArcadeX Maps usa Leaflet y teselas de OpenStreetMap con atribución. Opcionalmen
 | GET     | /auth/me    | JWT Bearer                   |
 | GET     | /dashboard  | JWT Bearer                   |
 | GET     | /maps/locations | JWT Bearer; mapa, filtros y métricas por empresa |
+| GET, POST, PUT, PATCH | /routes | JWT Bearer; rutas, paradas y estados |
+| GET | /routes/runs | JWT Bearer; historial de recorridos |
+| POST | /routes/{id}/start, /routes/runs/{id}/visits/{id}, /routes/runs/{id}/finish | JWT Bearer; ejecución y visitas |
+| POST | /route-engine/calculate, /route-engine/optimize | JWT Bearer; proveedor vial opcional |
 
 Se deriva la empresa del usuario autenticado, no de parámetros enviados por el cliente. Una empresa desactivada no puede iniciar sesión ni utilizar un token existente. Las futuras consultas operativas deberán filtrar por `organization_id` y contar con pruebas de aislamiento.
 
@@ -71,7 +77,7 @@ Desde `backend`:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos y mapa multiempresa. No reemplazan las pruebas de integración contra PostgreSQL.
+Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos, mapa y rutas multiempresa. No reemplazan las pruebas de integración contra PostgreSQL.
 
 ## 5. Railway (después de validar localmente)
 
@@ -84,9 +90,10 @@ Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos y mapa m
 
 - Una cuenta de correo pertenece a una empresa (correo único global). Se puede extender a membresías múltiples posteriormente.
 - JWT de acceso de 60 minutos por defecto, guardado en `sessionStorage` para conservar la sesión al recargar una pestaña; el cierre local elimina el token del navegador, pero no lo revoca en el servidor. No hay refresh token. Para producción, revisar estrategia de sesión y mitigación XSS.
-- UI oscura responsive, todavía no PWA ni modo offline. Rutas, cortes y finanzas siguen bloqueados.
+- UI oscura responsive, todavía no PWA ni modo offline. Cortes y finanzas siguen bloqueados.
+- Los indicadores «hoy» y filtros de fecha de recorridos usan días UTC. Las máquinas mostradas durante el recorrido reflejan asignaciones actuales, no una instantánea histórica.
 - No hay administración de usuarios desde UI. Las limitaciones de validación constan en el contexto y el roadmap.
 
 ## Próxima fase
 
-La Fase 4 sigue planificada y no se inicia sin autorización. Las reglas de comisión y contadores físicos se definirán antes de construir los cortes.
+La Fase 5 no se inicia sin autorización. Las reglas de comisión y contadores físicos se definirán antes de construir los cortes.

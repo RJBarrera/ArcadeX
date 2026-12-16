@@ -8,6 +8,7 @@ from uuid import uuid4
 _test_dir = tempfile.TemporaryDirectory()
 os.environ['DATABASE_URL'] = f'sqlite:///{Path(_test_dir.name) / "test.db"}'
 os.environ['JWT_SECRET'] = 'test-secret-not-for-production-' + str(uuid4())
+os.environ['ORS_API_KEY'] = ''
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
@@ -245,6 +246,104 @@ def test_maps_filters_counts_transfers_and_tenant_isolation(seeded):
     assert client.get('/maps/locations',headers=h).json()['metrics']['unassigned_machines']==2
     assert client.patch(f"/catalogs/locations/{target['id']}",headers=h,json={'active':False}).status_code==200
     assert all(item['id']!=target['id'] for item in client.get('/maps/locations',headers=h).json()['items'])
+
+
+def test_routes_snapshot_state_transitions_and_isolation(seeded, monkeypatch):
+    headers=login(1)
+    other=login(2)
+    locations=[]
+    for index,code in enumerate(('RTE-A','RTE-B')):
+        response=client.post('/catalogs/locations',headers=headers,json={
+            'code':code,'name':code,'latitude':19.4+index*0.01,'longitude':-99.1,'commission_percent':0
+        })
+        assert response.status_code==201,response.text
+        locations.append(response.json())
+    ids=[loc['id'] for loc in locations]
+    payload={'code':'ROUTE-01','name':'Ruta uno','location_ids':ids}
+    assert client.post('/routes',headers=headers,json={**payload,'location_ids':[]}).status_code==422
+    assert client.post('/routes',headers=headers,json={**payload,'location_ids':[ids[0],ids[0]]}).status_code==422
+    assert client.post('/routes',headers=other,json=payload).status_code==422
+    unlocated=client.post('/catalogs/locations',headers=headers,json={'code':'RTE-NOGPS','name':'Sin GPS','commission_percent':0}).json()
+    assert client.post('/routes',headers=headers,json={**payload,'location_ids':[unlocated['id']]}).status_code==422
+    created=client.post('/routes',headers=headers,json=payload)
+    assert created.status_code==201,created.text
+    route=created.json()
+    assert client.get(f"/routes/{route['id']}",headers=other).status_code==404
+    duplicate=client.post('/routes',headers=headers,json=payload)
+    assert duplicate.status_code==409,duplicate.text
+    other_route=client.post('/routes',headers=headers,json={**payload,'code':'ROUTE-02'})
+    assert other_route.status_code==201
+    assert client.put(f"/routes/{route['id']}",headers=headers,json={**payload,'code':'ROUTE-02','location_ids':ids[::-1]}).status_code==409
+    assert [stop['location_id'] for stop in client.get(f"/routes/{route['id']}",headers=headers).json()['stops']]==ids
+    run=client.post(f"/routes/{route['id']}/start",headers=headers)
+    assert run.status_code==201,run.text
+    run=run.json()
+    dashboard=client.get('/dashboard',headers=headers).json()['metrics']
+    assert dashboard['runs_in_progress']==1 and dashboard['pending_visits']==2
+    assert client.post(f"/routes/{route['id']}/start",headers=headers).status_code==409
+    updated=client.put(f"/routes/{route['id']}",headers=headers,json={**payload,'name':'Ruta nueva','location_ids':ids[::-1]})
+    assert updated.status_code==200,updated.text
+    changed_location=client.put(f"/catalogs/locations/{ids[0]}",headers=headers,json={
+        'code':'RTE-A','name':'Local modificado','latitude':20.1,'longitude':-99.1,'commission_percent':0
+    })
+    assert changed_location.status_code==200
+    historical=client.get(f"/routes/runs/{run['id']}",headers=headers).json()
+    assert historical['route_name']=='Ruta uno'
+    assert [visit['location_id'] for visit in historical['visits']]==ids
+    assert historical['visits'][0]['name']=='RTE-A' and float(historical['visits'][0]['latitude'])==19.4
+    assert client.post(f"/routes/runs/{run['id']}/finish?action=complete",headers=headers).status_code==409
+    first,second=run['visits']
+    url=f"/routes/runs/{run['id']}/visits/{first['id']}"
+    assert client.post(url,headers=headers,json={'action':'skipped'}).status_code==422
+    assert client.post(url,headers=headers,json={'action':'skipped','skip_reason':'Cerrado'}).status_code==200
+    assert client.post(url,headers=headers,json={'action':'recovered'}).status_code==200
+    assert client.post(url,headers=headers,json={'action':'visited','observations':'Bien'}).status_code==200
+    assert client.post(f"/routes/runs/{run['id']}/visits/{second['id']}",headers=headers,json={'action':'skipped','skip_reason':'No abre'}).status_code==200
+    finished=client.post(f"/routes/runs/{run['id']}/finish?action=complete",headers=headers)
+    assert finished.status_code==200,finished.text
+    assert finished.json()['status']=='completed'
+    assert [event['action'] for event in finished.json()['events']]==['skipped','recovered','visited','skipped']
+    dashboard=client.get('/dashboard',headers=headers).json()['metrics']
+    assert dashboard['runs_in_progress']==0 and dashboard['runs_completed_today']==1
+    assert dashboard['visits_today']==1 and dashboard['pending_visits']==0
+    assert client.post(url,headers=headers,json={'action':'recovered'}).status_code==409
+    assert client.get('/routes/runs',headers=other).json()['items']==[]
+    assert client.post('/route-engine/calculate',headers=headers,json={'location_ids':ids}).status_code==503
+    assert client.patch(f"/routes/{route['id']}",headers=headers,json={'active':False}).status_code==200
+    assert client.post(f"/routes/{route['id']}/start",headers=headers).status_code==409
+    assert client.patch(f"/routes/{route['id']}",headers=headers,json={'active':True}).status_code==200
+    next_run=client.post(f"/routes/{route['id']}/start",headers=headers)
+    assert next_run.status_code==201
+    assert client.post(f"/routes/runs/{next_run.json()['id']}/finish?action=cancel",headers=headers).json()['status']=='cancelled'
+    assert len(client.get('/routes/runs',headers=headers,params={'status':'completed','route_id':route['id']}).json()['items'])==1
+
+    from app.config import get_settings
+    from app import route_engine
+    monkeypatch.setattr(get_settings(), 'ors_api_key', 'test-key')
+    requests=[]
+    def fake_request(path, body):
+        requests.append((path,body))
+        if 'matrix' in path:
+            return {'durations':[[0,5,4,10],[5,0,9,3],[4,2,0,3],[10,3,3,0]]}
+        coords=body['coordinates']
+        duration=400 if len(coords)==4 and coords[1][1]<coords[2][1] else 600
+        return {'features':[{'geometry':{'type':'LineString','coordinates':coords},
+                             'properties':{'summary':{'distance':1000,'duration':duration},
+                                           'segments':[{'distance':1000,'duration':600} for _ in body['coordinates'][1:]]}}]}
+    monkeypatch.setattr(route_engine,'_request',fake_request)
+    calculation=client.post('/route-engine/calculate',headers=headers,json={'location_ids':ids})
+    assert calculation.status_code==200 and calculation.json()['distance_km']==1
+    optimized=client.post('/route-engine/optimize',headers=headers,json={'location_ids':ids})
+    assert optimized.status_code==200 and optimized.json()['location_ids']==ids
+    optimized=client.post('/route-engine/optimize',headers=headers,json={
+        'location_ids':ids,'start_latitude':19.3,'start_longitude':-99.2,'end_latitude':19.5,'end_longitude':-99.2
+    })
+    assert optimized.status_code==200 and optimized.json()['location_ids']==ids[::-1]
+    assert optimized.json()['suggested']['duration_seconds'] < optimized.json()['original']['duration_seconds']
+    assert all('code' not in body and 'name' not in body for _,body in requests)
+    estimated=client.post(f"/routes/{route['id']}/start",headers=headers)
+    assert estimated.status_code==201 and float(estimated.json()['distance_km'])==1
+    assert estimated.json()['geometry']['type']=='LineString'
 
 
 def test_suspended_company_invalidates_existing_token(seeded):
