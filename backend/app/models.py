@@ -25,6 +25,7 @@ class Organization(Base):
     __tablename__ = 'organizations'
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default='America/Mazatlan', server_default='America/Mazatlan')
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -132,6 +133,7 @@ class Machine(Base):
 class MachineAssignment(Base):
     __tablename__ = 'machine_assignments'
     __table_args__ = (
+        Index('uq_machine_assignments_context', 'id', 'organization_id', 'machine_id', 'location_id', unique=True),
         ForeignKeyConstraint(
             ['machine_id', 'organization_id'],
             ['machines.id', 'machines.organization_id'],
@@ -247,6 +249,7 @@ class Visit(Base):
     __tablename__ = 'visits'
     __table_args__ = (
         UniqueConstraint('id', 'organization_id', name='uq_visits_id_org'),
+        Index('uq_visits_id_org_location', 'id', 'organization_id', 'location_id', unique=True),
         UniqueConstraint('run_id', 'position', name='uq_visits_run_position'),
         UniqueConstraint('run_id', 'location_id', name='uq_visits_run_location'),
         ForeignKeyConstraint(['run_id', 'organization_id'], ['route_runs.id', 'route_runs.organization_id'], name='fk_visits_run_org'),

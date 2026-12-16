@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {ArrowDownToLine, ArrowLeftRight, CircleCheck, CircleOff, Crosshair, History, MapPin, Pencil, Plus, Search, X} from 'lucide-react';
+import {ArrowDownToLine, ArrowLeftRight, Banknote, CircleCheck, CircleOff, Crosshair, History, MapPin, Pencil, Plus, Search, X} from 'lucide-react';
 import {api} from './api';
 import {CoordinatePicker} from './map-common';
 
@@ -40,7 +40,7 @@ function ActionButton({icon: Icon, label, code, onClick, disabled, danger}) {
   </button>;
 }
 
-export function Catalogs({token, initialTab, onDataChanged, initialLocation, onLocationSaved}) {
+export function Catalogs({token, initialTab, onDataChanged, initialLocation, onLocationSaved, onNavigate}) {
   const tab = initialTab;
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
@@ -415,6 +415,8 @@ export function Catalogs({token, initialTab, onDataChanged, initialLocation, onL
             ? <><ActionButton icon={ArrowLeftRight} label="Trasladar" code={item.code} onClick={() => setAssignment({kind: 'transfer', machine: item})}/><ActionButton icon={ArrowDownToLine} label="Retirar" code={item.code} onClick={() => withdraw(item)} danger/></>
             : <ActionButton icon={MapPin} label="Asignar" code={item.code} onClick={() => setAssignment({kind: 'assign', machine: item})}/>)}
           <ActionButton icon={History} label="Ver historial" code={item.code} onClick={() => showHistory(item)}/>
+          {item.active && item.current_assignment && <ActionButton icon={Banknote} label="Registrar corte" code={item.code} onClick={() => onNavigate('collections', {locationId:item.current_assignment.location_id,machineId:item.id})}/>}
+          <ActionButton icon={Banknote} label="Historial financiero" code={item.code} onClick={() => onNavigate('collections', {tab:'history',machineId:item.id})}/>
           {toggle}
         </div></td>
       </tr>;
@@ -426,7 +428,7 @@ export function Catalogs({token, initialTab, onDataChanged, initialLocation, onL
         <td data-label="Coordenadas">{item.latitude == null ? 'Sin coordenadas' : `${item.latitude}, ${item.longitude}`}</td>
         <td data-label="Comisión">{Number(item.commission_percent).toLocaleString('es-MX')}%</td>
         <td data-label="Registro"><span className={`catalog-status ${statusClass(item.active)}`}>{item.active ? 'Activo' : 'Inactivo'}</span></td>
-        <td data-label="Acciones"><div className="catalog-actions">{edit}{toggle}</div></td>
+        <td data-label="Acciones"><div className="catalog-actions">{edit}{item.active && <ActionButton icon={Banknote} label="Registrar cortes" code={item.code} onClick={() => onNavigate('collections', {locationId:item.id})}/>}<ActionButton icon={History} label="Historial financiero" code={item.code} onClick={() => onNavigate('collections', {tab:'history',locationId:item.id})}/>{toggle}</div></td>
       </tr>;
     }
     return <tr key={item.id}>

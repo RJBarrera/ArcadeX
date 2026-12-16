@@ -2,7 +2,7 @@ import os
 import tempfile
 from pathlib import Path
 from contextlib import contextmanager
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 # Isolated local test DB; no access to production credentials.
 _test_dir = tempfile.TemporaryDirectory()
@@ -12,11 +12,16 @@ os.environ['ORS_API_KEY'] = ''
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from app.main import app
 from app.db import SessionLocal, engine
 from app.models import Organization, User
 from app.security import hash_password
 import pytest
+
+@event.listens_for(engine, 'connect')
+def enable_sqlite_foreign_keys(connection, _):
+    connection.execute('PRAGMA foreign_keys=ON')
 
 @pytest.fixture(scope='module')
 def seeded():
@@ -33,6 +38,256 @@ def seeded():
     engine.dispose()
 
 client=TestClient(app)
+
+
+@pytest.fixture
+def financial_setup(seeded):
+    with SessionLocal() as db:
+        org = Organization(name='Empresa financiera')
+        db.add(org)
+        db.flush()
+        email = f'{uuid4()}@example.com'
+        db.add(User(organization_id=org.id, name='Operador', email=email, password_hash=hash_password('valid-password-123')))
+        db.commit()
+    token = client.post('/auth/login', json={'email': email, 'password': 'valid-password-123'}).json()['access_token']
+    headers = {'Authorization': f'Bearer {token}'}
+    kind = client.post('/catalogs/machine-types', headers=headers, json={'code': 'F', 'name': 'Arcade'}).json()
+    location = client.post('/catalogs/locations', headers=headers, json={'code': 'L', 'name': 'Local financiero', 'commission_percent': '10'}).json()
+    machine = client.post('/catalogs/machines', headers=headers, json={'code': '0001', 'machine_type_id': kind['id']}).json()
+    assert client.post(f"/catalogs/machines/{machine['id']}/assignment", headers=headers, json={'location_id': location['id']}).status_code == 201
+    return headers, location, machine
+
+
+def _financial_collection(headers, location, machine, amount, key=None):
+    payload = {'idempotency_key': str(key or uuid4()), 'machine_id': machine['id'],
+               'location_id': location['id'], 'amount': amount}
+    response = client.post('/finance/collections', headers=headers, json=payload)
+    assert response.status_code == 201, response.text
+    return payload, response.json()
+
+
+def test_financial_cuts_idempotency_refunds_and_reversal(financial_setup):
+    headers, location, machine = financial_setup
+    payload, item = _financial_collection(headers, location, machine, '0.05')
+    assert item['commission_amount'] == '0.01'
+    assert item['company_amount'] == '0.04'
+    assert client.post('/finance/collections', headers=headers, json=payload).json()['id'] == item['id']
+    assert client.post('/finance/collections', headers=headers, json={**payload, 'amount': '1.00'}).status_code == 409
+    _, zero = _financial_collection(headers, location, machine, '0.00')
+    assert zero['amount'] == '0.00' and zero['commission_amount'] == '0.00' and zero['commission_status'] == 'zero'
+    _, fractional = _financial_collection(headers, location, machine, '0.30')
+    assert fractional['commission_amount'] == '0.03' and fractional['company_amount'] == '0.27'
+    pay = {'idempotency_key': str(uuid4()), 'method': 'efectivo', 'cash_source': 'collected',
+           'allocations': [{'commission_id': item['commission_id'], 'amount': '0.01'}]}
+    response = client.post('/finance/payments', headers=headers, json=pay)
+    assert response.status_code == 201, response.text
+    payment = response.json()
+    assert client.get('/finance/commissions', headers=headers, params={'status': 'paid'}).json()['total'] == 1
+    assert client.get('/finance/commissions', headers=headers, params={'status': 'zero'}).json()['total'] == 1
+    assert client.post('/finance/payments', headers=headers, json=pay).json()['id'] == payment['id']
+    assert client.post('/finance/payments', headers=headers, json={**pay, 'idempotency_key': str(uuid4())}).status_code == 422
+    reversal = {'idempotency_key': str(uuid4()), 'reason': 'Corrección'}
+    assert client.post(f"/finance/collections/{item['id']}/reverse", headers=headers, json=reversal).status_code == 409
+    refund = {'idempotency_key': str(uuid4()), 'allocation_id': payment['allocations'][0]['id'],
+              'amount': '0.01', 'method': 'efectivo', 'cash_destination': 'collected', 'reason': 'Devolución'}
+    assert client.post('/finance/refunds', headers=headers, json=refund).status_code == 201
+    assert client.post('/finance/refunds', headers=headers, json={**refund, 'idempotency_key': str(uuid4())}).status_code == 422
+    assert client.post(f"/finance/collections/{item['id']}/reverse", headers=headers, json=reversal).status_code == 201
+    assert client.get('/finance/commissions', headers=headers, params={'status': 'cancelled'}).json()['total'] == 1
+    listed = client.get('/finance/collections', headers=headers).json()['items']
+    assert next(row for row in listed if row['id'] == item['id'])['commission_status'] == 'cancelled'
+    assert client.get('/finance/collections', headers=login(2)).json()['total'] == 0
+
+
+def test_financial_batch_rolls_back_and_checks_tenant(financial_setup):
+    headers, location, machine = financial_setup
+    first = {'idempotency_key': str(uuid4()), 'machine_id': machine['id'], 'location_id': location['id'], 'amount': '8'}
+    second = {**first, 'idempotency_key': str(uuid4()), 'machine_id': str(uuid4())}
+    result = client.post('/finance/collections/batch', headers=headers, json={'items': [first, second]})
+    assert result.status_code == 404
+    assert client.get('/finance/collections', headers=headers).json()['total'] == 0
+    assert client.post('/finance/collections', headers=login(2), json=first).status_code == 404
+
+
+def test_financial_closure_balances_and_immutability(financial_setup, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+    from app.finance_models import DailyClosure, DailyClosureItem
+
+    headers, location, machine = financial_setup
+    today = datetime.now(timezone.utc).astimezone(ZoneInfo('America/Mazatlan')).date().isoformat()
+    _, item = _financial_collection(headers, location, machine, '100.00')
+    stale = client.get('/finance/closures/preview', headers=headers, params={'business_date': today}).json()
+    category = client.post('/finance/expense-categories', headers=headers, json={'name': 'Combustible'}).json()
+    for amount, source in [('3.00', 'collected'), ('2.00', 'other')]:
+        response = client.post('/finance/expenses', headers=headers, json={
+            'idempotency_key': str(uuid4()), 'category_id': category['id'], 'concept': 'Gasto',
+            'amount': amount, 'method': 'efectivo', 'cash_source': source, 'business_date': today,
+        })
+        assert response.status_code == 201, response.text
+    payment = client.post('/finance/payments', headers=headers, json={
+        'idempotency_key': str(uuid4()), 'method': 'efectivo', 'cash_source': 'collected',
+        'allocations': [{'commission_id': item['commission_id'], 'amount': '4.00'}],
+    })
+    assert payment.status_code == 201, payment.text
+    payment_other = client.post('/finance/payments', headers=headers, json={
+        'idempotency_key': str(uuid4()), 'method': 'transferencia', 'cash_source': 'other',
+        'allocations': [{'commission_id': item['commission_id'], 'amount': '2.00'}],
+    })
+    assert payment_other.status_code == 201, payment_other.text
+    assert client.get('/finance/commissions', headers=headers, params={'status': 'partial'}).json()['total'] == 1
+    close = {'idempotency_key': str(uuid4()), 'business_date': today, 'counted_cash': '92.00', 'preview_hash': stale['preview_hash']}
+    assert client.post('/finance/closures', headers=headers, json=close).status_code == 409
+    preview = client.get('/finance/closures/preview', headers=headers, params={'business_date': today}).json()
+    snapshot = preview['snapshot']
+    assert snapshot['expected_cash'] == '93.00'
+    assert snapshot['operational_result'] == '85.00'
+    assert snapshot['commissions_pending'] == '4.00'
+    dashboard = client.get('/finance/dashboard', headers=headers)
+    assert dashboard.status_code == 200, dashboard.text
+    assert dashboard.json()['collected_today'] == '100.00'
+    assert dashboard.json()['commissions_pending'] == '4.00'
+    assert dashboard.json()['operational_result_today'] == '85.00'
+    close['preview_hash'] = preview['preview_hash']
+    response = client.post('/finance/closures', headers=headers, json=close)
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result['snapshot']['cash_difference'] == '-1.00'
+    assert client.post('/finance/closures', headers=headers, json=close).json()['id'] == result['id']
+    assert client.post('/finance/closures', headers=headers, json={**close, 'idempotency_key': str(uuid4())}).status_code == 409
+    denied = {'idempotency_key': str(uuid4()), 'machine_id': machine['id'], 'location_id': location['id'], 'amount': '1'}
+    assert client.post('/finance/collections', headers=headers, json=denied).status_code == 409
+    assert client.get('/finance/closures', headers=login(2)).json()['total'] == 0
+    assert client.get('/finance/closures', headers=headers).json()['items'][0]['snapshot'] == result['snapshot']
+    assert client.get('/finance/payments', headers=headers, params={'machine_id': machine['id']}).json()['total'] == 2
+    assert client.get('/finance/closures', headers=headers, params={'location_id': location['id']}).json()['total'] == 1
+    with SessionLocal() as db:
+        db.connection().exec_driver_sql('PRAGMA foreign_keys=ON')
+        original = db.scalar(select(DailyClosure).where(DailyClosure.id == UUID(result['id'])))
+        values = {column.name: getattr(original, column.name) for column in DailyClosure.__table__.columns}
+        values.update(id=uuid4(), idempotency_key=uuid4(), business_date=original.business_date - timedelta(days=365))
+        another = DailyClosure(**values)
+        db.add(another)
+        db.flush()
+        db.add(DailyClosureItem(organization_id=original.organization_id, closure_id=another.id,
+                                collection_id=UUID(item['id'])))
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+    import app.finance as finance
+    real_datetime = datetime
+    future = real_datetime.now(timezone.utc) + timedelta(days=1)
+
+    class Tomorrow(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future.astimezone(tz) if tz else future.replace(tzinfo=None)
+
+    monkeypatch.setattr(finance, 'datetime', Tomorrow)
+    refund = client.post('/finance/refunds', headers=headers, json={
+        'idempotency_key': str(uuid4()), 'allocation_id': payment.json()['allocations'][0]['id'],
+        'amount': '4.00', 'method': 'efectivo', 'cash_destination': 'collected', 'reason': 'Devolución',
+    })
+    assert refund.status_code == 201, refund.text
+    refund_other = client.post('/finance/refunds', headers=headers, json={
+        'idempotency_key': str(uuid4()), 'allocation_id': payment_other.json()['allocations'][0]['id'],
+        'amount': '2.00', 'method': 'transferencia', 'cash_destination': 'other', 'reason': 'Devolución',
+    })
+    assert refund_other.status_code == 201, refund_other.text
+    correction = client.post(f"/finance/collections/{item['id']}/reverse", headers=headers, json={
+        'idempotency_key': str(uuid4()), 'reason': 'Corrección posterior',
+    })
+    assert correction.status_code == 201, correction.text
+    next_day = future.astimezone(ZoneInfo('America/Mazatlan')).date().isoformat()
+    adjusted = client.get('/finance/closures/preview', headers=headers, params={'business_date': next_day}).json()['snapshot']
+    assert adjusted['expected_cash'] == '-96.00'
+    assert adjusted['commissions_generated'] == '-10.00'
+    assert client.get('/finance/closures', headers=headers).json()['items'][0]['snapshot'] == result['snapshot']
+
+
+def test_financial_visit_and_assignment_history(financial_setup):
+    headers, location, machine = financial_setup
+    update = client.put(f"/catalogs/locations/{location['id']}", headers=headers, json={
+        'code': 'L', 'name': 'Local financiero', 'commission_percent': '10', 'latitude': 23.2, 'longitude': -106.4,
+    })
+    assert update.status_code == 200, update.text
+    route = client.post('/routes', headers=headers, json={'code': 'R', 'name': 'Ruta', 'location_ids': [location['id']]})
+    assert route.status_code == 201, route.text
+    run = client.post(f"/routes/{route.json()['id']}/start", headers=headers).json()
+    visit = run['visits'][0]
+    machines_url = f"/finance/visits/{visit['id']}/machines"
+    assert client.get(machines_url, headers=headers).json()['items'][0]['state'] == 'pending'
+    review_url = f"/finance/visits/{visit['id']}/reviews"
+    review = client.post(review_url, headers=headers, json={'machine_id': machine['id']})
+    assert review.status_code == 201
+    assert client.post(review_url, headers=headers, json={'machine_id': machine['id']}).json()['id'] == review.json()['id']
+    assert client.get(machines_url, headers=headers).json()['items'][0]['state'] == 'reviewed'
+    visit_url = f"/routes/runs/{run['id']}/visits/{visit['id']}"
+    assert client.post(visit_url, headers=headers, json={'action': 'skipped', 'skip_reason': 'Cerrado'}).status_code == 200
+    body = {'idempotency_key': str(uuid4()), 'machine_id': machine['id'], 'location_id': location['id'],
+            'visit_id': visit['id'], 'amount': '0.00'}
+    assert client.post('/finance/collections', headers=headers, json=body).status_code == 422
+    assert client.post(visit_url, headers=headers, json={'action': 'recovered'}).status_code == 200
+    cut = client.post('/finance/collections', headers=headers, json=body)
+    assert cut.status_code == 201, cut.text
+    assert client.get(machines_url, headers=headers).json()['items'][0]['state'] == 'collected'
+    destination = client.post('/catalogs/locations', headers=headers, json={
+        'code': 'N', 'name': 'Nueva ubicación', 'commission_percent': '50',
+    }).json()
+    assert client.post(f"/catalogs/machines/{machine['id']}/transfer", headers=headers, json={'location_id': destination['id']}).status_code == 200
+    historical = client.get('/finance/collections', headers=headers).json()['items'][0]
+    assert historical['location_name'] == 'Local financiero' and historical['commission_percent'] == '10.00'
+    assert client.post('/finance/collections', headers=headers, json={**body, 'idempotency_key': str(uuid4())}).status_code == 422
+    assert client.get(machines_url, headers=login(2)).status_code == 404
+
+
+def test_financial_database_rejects_mismatched_assignment(financial_setup):
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+    from app.finance_models import Collection
+
+    headers, location, machine = financial_setup
+    _, cut = _financial_collection(headers, location, machine, '1.00')
+    destination = client.post('/catalogs/locations', headers=headers, json={
+        'code': 'NEW', 'name': 'Otro establecimiento', 'commission_percent': '10',
+    }).json()
+    with SessionLocal() as db:
+        db.connection().exec_driver_sql('PRAGMA foreign_keys=ON')
+        original = db.scalar(select(Collection).where(Collection.id == UUID(cut['id'])))
+        values = {column.name: getattr(original, column.name) for column in Collection.__table__.columns}
+        values.update(id=uuid4(), idempotency_key=uuid4(), location_id=UUID(destination['id']))
+        db.add(Collection(**values))
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+
+
+def test_financial_business_date_uses_organization_timezone(financial_setup, monkeypatch):
+    from datetime import datetime, timezone
+    import app.finance as finance
+    fixed = datetime(2026, 1, 1, 6, 30, tzinfo=timezone.utc)
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz) if tz else fixed.replace(tzinfo=None)
+
+    monkeypatch.setattr(finance, 'datetime', FixedClock)
+    headers, location, machine = financial_setup
+    _, item = _financial_collection(headers, location, machine, '1.00')
+    assert item['business_date'] == '2025-12-31'
+    assert item['timezone'] == 'America/Mazatlan'
+    preview = client.get('/finance/closures/preview', headers=headers, params={'business_date':'2025-12-31'}).json()
+    closed = client.post('/finance/closures', headers=headers, json={
+        'idempotency_key':str(uuid4()), 'business_date':'2025-12-31',
+        'counted_cash':'1.00', 'preview_hash':preview['preview_hash'],
+    })
+    assert closed.status_code == 201, closed.text
+    assert client.put('/organization/timezone', headers=headers, json={'timezone':'America/Cancun'}).status_code == 200
+    assert client.get('/finance/dashboard', headers=headers).json()['business_date'] == '2026-01-01'
+    assert client.get('/finance/closures', headers=headers).json()['items'][0]['timezone'] == 'America/Mazatlan'
 
 def login(n=1):
     response=client.post('/auth/login',json={'email':f'owner{n}@example.com','password':'valid-password-123'})
@@ -61,6 +316,20 @@ def test_identity_isolation(seeded):
         assert data['metrics']['active_machines']==0
         assert data['metrics']['active_locations']==0
         assert 'password_hash' not in me
+
+
+def test_organization_timezone_is_validated_and_isolated(seeded):
+    headers1, headers2 = login(1), login(2)
+    assert client.put('/organization/timezone', json={'timezone': 'America/Tijuana'}).status_code == 401
+    assert client.get('/auth/me', headers=headers1).json()['organization']['timezone'] == 'America/Mazatlan'
+    assert client.put('/organization/timezone', headers=headers1, json={'timezone': 'Invalid/Place'}).status_code == 422
+    assert client.put('/organization/timezone', headers=headers1, json={'timezone': '../etc/passwd'}).status_code == 422
+    assert client.put('/organization/timezone', headers=headers1, json={'timezone': 'America/Tijuana', 'organization_id': seeded[1]}).status_code == 422
+    response = client.put('/organization/timezone', headers=headers1, json={'timezone': 'America/Tijuana'})
+    assert response.status_code == 200, response.text
+    assert client.get('/auth/me', headers=headers1).json()['organization']['timezone'] == 'America/Tijuana'
+    assert client.get('/auth/me', headers=headers2).json()['organization']['timezone'] == 'America/Mazatlan'
+    assert client.put('/organization/timezone', headers=headers1, json={'timezone': 'America/Mazatlan'}).status_code == 200
 
 
 def test_catalogs_are_tenant_scoped_and_keep_manual_codes(seeded):

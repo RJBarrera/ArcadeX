@@ -1,4 +1,4 @@
-# ArcadeX v0.4 — Smart Routes
+# ArcadeX v0.5 — Cortes y comisiones
 
 Sistema multiempresa de administración de máquinas recreativas, catálogos, mapa y recorridos operativos.
 
@@ -33,6 +33,8 @@ Ejecuta las migraciones de manera explícita y crea el primer propietario:
 
 El script pedirá nombre de empresa, nombre del administrador, correo y contraseña (12 caracteres mínimo). No imprime la contraseña ni crea datos ficticios. Usa una base de datos nueva para ArcadeX; no reutilices la de otros proyectos. La aplicación no crea tablas automáticamente al iniciar.
 
+Las migraciones `0003_organization_timezone`, `0004_finance_ledger` y `0005_reconcile_finance_schema` incorporan la zona operativa, el registro financiero y la compatibilidad con una variante anterior de `0004`. La zona inicial es `America/Mazatlan` y se cambia desde Configuración; los indicadores de recorridos siguen usando UTC. Antes de actualizar una instalación existente, detén los procesos que escriben en la base, realiza un respaldo y ejecuta las migraciones solo en una base autorizada. Si la variante anterior contiene operaciones financieras, `0005` se detiene para evitar alterar su historial y requiere reconciliación manual; necesita conexión a la base y no admite generación SQL offline.
+
 API: http://localhost:8000/docs ; salud: http://localhost:8000/health.
 
 En Linux/macOS, usa `python3 -m venv .venv`, `source .venv/bin/activate`, `cp .env.example .env` y los mismos comandos `python -m ...`.
@@ -54,17 +56,21 @@ Smart Routes usa opcionalmente `ORS_API_KEY` **solo en el backend**, suministrad
 
 ## 3. API principal
 
-| Método | Ruta        | Acceso                       |
-| ------- | ----------- | ---------------------------- |
-| GET     | /health     | Público, estado del proceso |
-| POST    | /auth/login | Correo y contraseña         |
-| GET     | /auth/me    | JWT Bearer                   |
-| GET     | /dashboard  | JWT Bearer                   |
-| GET     | /maps/locations | JWT Bearer; mapa, filtros y métricas por empresa |
-| GET, POST, PUT, PATCH | /routes | JWT Bearer; rutas, paradas y estados |
-| GET | /routes/runs | JWT Bearer; historial de recorridos |
-| POST | /routes/{id}/start, /routes/runs/{id}/visits/{id}, /routes/runs/{id}/finish | JWT Bearer; ejecución y visitas |
-| POST | /route-engine/calculate, /route-engine/optimize | JWT Bearer; proveedor vial opcional |
+| Método               | Ruta                                                                          | Acceso                                            |
+| --------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------- |
+| GET                   | /health                                                                       | Público, estado del proceso                      |
+| POST                  | /auth/login                                                                   | Correo y contraseña                              |
+| GET                   | /auth/me                                                                      | JWT Bearer                                        |
+| PUT                   | /organization/timezone                                                        | JWT Bearer; zona IANA de la empresa               |
+| GET                   | /dashboard                                                                    | JWT Bearer                                        |
+| GET                   | /maps/locations                                                               | JWT Bearer; mapa, filtros y métricas por empresa |
+| GET, POST, PUT, PATCH | /routes                                                                       | JWT Bearer; rutas, paradas y estados              |
+| GET                   | /routes/runs                                                                  | JWT Bearer; historial de recorridos               |
+| POST                  | /routes/{id}/start, /routes/runs/{id}/visits/{id}, /routes/runs/{id}/finish   | JWT Bearer; ejecución y visitas                  |
+| POST                  | /route-engine/calculate, /route-engine/optimize                               | JWT Bearer; proveedor vial opcional               |
+| GET, POST             | /finance/collections, /finance/payments, /finance/expenses, /finance/closures | JWT Bearer; operaciones y consultas financieras   |
+| GET                   | /finance/commissions                                                          | JWT Bearer; consulta de comisiones                |
+| GET                   | /finance/closures/preview, /finance/dashboard                                 | JWT Bearer; conciliación e indicadores           |
 
 Se deriva la empresa del usuario autenticado, no de parámetros enviados por el cliente. Una empresa desactivada no puede iniciar sesión ni utilizar un token existente. Las futuras consultas operativas deberán filtrar por `organization_id` y contar con pruebas de aislamiento.
 
@@ -77,7 +83,7 @@ Desde `backend`:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos, mapa y rutas multiempresa. No reemplazan las pruebas de integración contra PostgreSQL.
+Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos, mapa, rutas y operaciones financieras multiempresa. No reemplazan las pruebas de integración y concurrencia contra PostgreSQL.
 
 ## 5. Railway (después de validar localmente)
 
@@ -90,10 +96,11 @@ Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos, mapa y 
 
 - Una cuenta de correo pertenece a una empresa (correo único global). Se puede extender a membresías múltiples posteriormente.
 - JWT de acceso de 60 minutos por defecto, guardado en `sessionStorage` para conservar la sesión al recargar una pestaña; el cierre local elimina el token del navegador, pero no lo revoca en el servidor. No hay refresh token. Para producción, revisar estrategia de sesión y mitigación XSS.
-- UI oscura responsive, todavía no PWA ni modo offline. Cortes y finanzas siguen bloqueados.
+- UI oscura responsive, todavía no PWA ni modo offline. Cortes y finanzas operativas están disponibles desde Cortes; la rentabilidad avanzada permanece pendiente.
 - Los indicadores «hoy» y filtros de fecha de recorridos usan días UTC. Las máquinas mostradas durante el recorrido reflejan asignaciones actuales, no una instantánea histórica.
+- Cualquier usuario autenticado de la empresa puede cambiar su zona horaria y operar finanzas: aún no existe autorización granular por rol.
 - No hay administración de usuarios desde UI. Las limitaciones de validación constan en el contexto y el roadmap.
 
 ## Próxima fase
 
-La Fase 5 no se inicia sin autorización. Las reglas de comisión y contadores físicos se definirán antes de construir los cortes.
+La Fase 5 tiene implementación local; faltan validación en PostgreSQL aislado y aceptación del usuario. La Fase 6 permanece planificada.

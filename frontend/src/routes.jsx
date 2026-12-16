@@ -60,7 +60,7 @@ function validPoint(latitude, longitude) {
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [[lat,lng]] : null;
 }
 
-export function SmartRoutes({token, onDataChanged, initialIntent}) {
+export function SmartRoutes({token, onDataChanged, initialIntent, onNavigate}) {
   const [tab, setTab] = useState(initialIntent?.locationIds ? 'builder' : 'routes');
   const [routes, setRoutes] = useState([]);
   const [locations, setLocations] = useState([]);
@@ -235,7 +235,7 @@ export function SmartRoutes({token, onDataChanged, initialIntent}) {
       <RouteMap stops={currentStops} start={startPoint} end={endPoint} geometry={run.geometry}/>
       {run.segments?.length > 0 && <details><summary>Tramos estimados</summary>{run.segments.map((segment,index) => <p key={index}>Tramo {index + 1}: {segment.distance_km.toFixed(1)} km · {Math.round(segment.duration_seconds / 60)} min</p>)}</details>}
       {run.visits.map(item => <article className="run-stop" key={item.id}><div><strong>{item.position}. {item.name}</strong><small>{item.code} · {visitNames[item.status]} {item.visited_at && `· ${new Date(item.visited_at).toLocaleString('es-MX')}`}</small><small>{item.address || 'Sin dirección'}</small><small>{locations.find(loc => loc.id === item.location_id)?.machines.map(machine => `${machine.code} · ${machine.type} · ${machineStatusNames[machine.operational_status]}`).join(', ') || 'Sin máquinas activas o establecimiento no disponible'}</small>{item.observations && <p>{item.observations}</p>}{item.skip_reason && <p>Motivo: {item.skip_reason}</p>}</div>
-        {run.status === 'in_progress' && <div className="route-actions">{item.status === 'pending' && <><button className="secondary" disabled={busy} onClick={() => visit(item,'visited')}>Visitar</button><button className="secondary" disabled={busy} onClick={() => visit(item,'skipped')}>Omitir</button></>}{item.status === 'skipped' && <button className="secondary" disabled={busy} onClick={() => visit(item,'recovered')}>Recuperar</button>}</div>}</article>)}
+        {run.status === 'in_progress' && <div className="route-actions">{item.status !== 'skipped' && <button className="secondary" onClick={() => onNavigate('collections', {locationId:item.location_id,visitId:item.id})}>Registrar cortes</button>}{item.status === 'pending' && <><button className="secondary" disabled={busy} onClick={() => visit(item,'visited')}>Visitar</button><button className="secondary" disabled={busy} onClick={() => visit(item,'skipped')}>Omitir</button></>}{item.status === 'skipped' && <button className="secondary" disabled={busy} onClick={() => visit(item,'recovered')}>Recuperar</button>}</div>}</article>)}
       {run.status === 'in_progress' && <div className="route-actions"><button className="secondary" disabled={busy} onClick={() => finish('cancel')}>Cancelar recorrido</button><button className="primary" disabled={busy || !!pending} onClick={() => finish('complete')}>Finalizar recorrido</button></div>}
       {run.events.length > 0 && <details><summary>Historial de operaciones</summary>{run.events.map(event => <p key={event.id}>{new Date(event.occurred_at).toLocaleString('es-MX')} · {event.user_name} · {run.visits.find(item => item.id === event.visit_id)?.name} · {eventNames[event.action]} {event.skip_reason || event.observations || ''}</p>)}</details>}
     </div>}

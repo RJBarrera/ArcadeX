@@ -4,12 +4,13 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 
 ## Estado actual
 
-* Línea actual: v0.4 — Smart Routes.
+* Línea actual: v0.5 — Cortes y comisiones.
 * Fase 1: implementada; instalación local del frontend y configuración de PostgreSQL en Railway reportadas por el usuario. Validación integral contra Railway pendiente de confirmación.
 * Fase 2: validación funcional confirmada por el usuario; migración Railway confirmada. Persisten las limitaciones técnicas indicadas abajo.
 * Fase 3: usuario autorizó avanzar desde v0.3 y sus ajustes visuales; límites técnicos permanecen.
 * Fase 4: implementación local v0.4 con validación parcial; aceptación del usuario pendiente.
-* Fases 5–10: planificadas.
+* Fase 5: implementación local; validación parcial y aceptación del usuario pendientes.
+* Fases 6–10: planificadas.
 
 ## Fases
 
@@ -19,7 +20,7 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 | 2 · v0.2 | Tipos, zonas, establecimientos, máquinas, asignaciones e indicadores operativos                        | Validación funcional confirmada por usuario; límites técnicos pendientes |
 | 3 · v0.3 | ArcadeX Maps: mapa, marcadores por establecimiento, fichas, filtros y selección de coordenadas         | Usuario autorizó avanzar; límites técnicos documentados |
 | 4 · v0.4 | Smart Routes: rutas configurables, orden de paradas, estimación de trayectos y visitas                 | Implementación local; validación parcial y aceptación pendientes |
-| 5         | Cortes, recolección de efectivo, comisiones, gastos y cierre de jornada                                | Planificada                                                                  |
+| 5 · v0.5 | Cortes, recolección de efectivo, comisiones, gastos y cierre de jornada                                | Implementación local; validación parcial y aceptación pendientes |
 | 6         | Dashboard financiero, rentabilidad por máquina/ubicación/zona, recuperación de inversión y reportes | Planificada                                                                  |
 | 7         | Inventario, reposiciones, mantenimiento, incidencias y QR                                               | Planificada                                                                  |
 | 8         | Operación móvil, PWA, modo sin conexión y notificaciones                                             | Planificada                                                                  |
@@ -69,6 +70,15 @@ El orden y la numeración de versiones futuras pueden ajustarse con autorizació
 * Rutas, constructor, instantáneas de recorrido, visitas con historial de acciones, dashboard y proveedor vial opcional integrados. Sin proveedor se conserva el recorrido manual.
 * Migración incremental probada con upgrade/downgrade/re-upgrade en SQLite aislado; 10 pruebas backend y build frontend correctos. Navegador probado con API y datos locales aislados en escritorio y móvil.
 * Pendientes: PostgreSQL aislado y concurrencia real, proveedor OpenRouteService real con clave y aceptación del usuario. No se ejecutó migración en Railway.
+
+## Avance de Fase 5
+
+* Implementada la zona horaria IANA configurable por empresa, con `America/Mazatlan` como valor inicial; requiere la migración `0003_organization_timezone`.
+* Implementados cortes individuales y por visita, comisiones, pagos y reembolsos, gastos y categorías, anulaciones auditadas, cierres inmutables e integración con mapas, rutas, catálogos y dashboard.
+* Reglas acordadas: cálculos monetarios con redondeo de medio centavo hacia arriba; resultado operativo igual a recolectado menos comisiones generadas y todos los gastos; origen explícito de pagos; cierres históricos inmutables y ajustes auditados posteriores, regularizando pagos antes de anular; cortes por visita solo en paradas pendientes o visitadas de recorridos activos.
+* Los cierres conservan la zona aplicada; los indicadores de recorridos existentes utilizan UTC. La comisión de importe cero se identifica como `zero`, no como pagada.
+* Pruebas backend en SQLite y compilación frontend correctas; migraciones verificadas en SQLite aislado. Pendientes: PostgreSQL aislado y concurrencia real, aceptación del usuario y validación de campo. El agente no ejecutó migraciones en Railway.
+* Se detectó una variante anterior de `0004` ya aplicada; `0005` prepara su reconciliación si las tablas financieras están vacías, y se detiene si contienen operaciones. La corrección se probó en SQLite aislado; ejecución en PostgreSQL y Railway pendientes de autorización y validación.
 
 ## Deuda técnica conocida
 

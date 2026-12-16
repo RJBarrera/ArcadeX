@@ -1,18 +1,20 @@
 from datetime import datetime, time, timedelta, timezone
-from fastapi import FastAPI
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import func, select
 from .catalogs import router as catalogs_router
 from .config import get_settings
 from .dependencies import Db, Identity, denied
+from .finance import financial_dashboard, router as finance_router
 from .maps import router as maps_router
 from .routes import router as routes_router
 from .route_engine import router as route_engine_router
 from .models import Location, Machine, MachineAssignment, MachineType, Organization, Route, RouteRun, User, Visit, Zone
 from .security import DUMMY_HASH, issue_token, verify_password
 
-app = FastAPI(title='ArcadeX API', version='0.4.0')
+app = FastAPI(title='ArcadeX API', version='0.5.0')
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -24,6 +26,7 @@ app.include_router(catalogs_router)
 app.include_router(maps_router)
 app.include_router(routes_router)
 app.include_router(route_engine_router)
+app.include_router(finance_router)
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -33,10 +36,23 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = 'bearer'
 
+class OrganizationTimezoneInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    timezone: str = Field(min_length=1, max_length=64)
+
+    @field_validator('timezone')
+    @classmethod
+    def valid_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError('Indica una zona horaria IANA válida.')
+        return value
+
 
 @app.get('/health')
 def health():
-    return {'status':'ok','version':'0.4.0'}
+    return {'status':'ok','version':'0.5.0'}
 
 @app.post('/auth/login', response_model=TokenResponse)
 def login(data: LoginRequest, db: Db):
@@ -49,11 +65,22 @@ def login(data: LoginRequest, db: Db):
 @app.get('/auth/me')
 def me(identity: Identity):
     user, org = identity
-    return {'id':user.id,'name':user.name,'email':user.email,'role':user.role,'organization':{'id':org.id,'name':org.name}}
+    return {'id':user.id,'name':user.name,'email':user.email,'role':user.role,'organization':{'id':org.id,'name':org.name,'timezone':org.timezone}}
+
+
+@app.put('/organization/timezone')
+def update_organization_timezone(data: OrganizationTimezoneInput, identity: Identity, db: Db):
+    _, org = identity
+    organization = db.scalar(select(Organization).where(Organization.id == org.id).with_for_update())
+    if organization is None:
+        raise HTTPException(status_code=404, detail='La empresa no existe.')
+    organization.timezone = data.timezone
+    db.commit()
+    return {'timezone': organization.timezone}
 
 @app.get('/dashboard')
 def dashboard(identity: Identity, db: Db):
-    _, org = identity
+    user, org = identity
     def active_count(model):
         return db.scalar(
             select(func.count()).select_from(model).where(
@@ -103,8 +130,9 @@ def dashboard(identity: Identity, db: Db):
             'zones': 'available',
             'machine_types': 'available',
             'routes': 'available',
-            'collections': 'planned',
+            'collections': 'available',
         },
+        'financial': financial_dashboard(db, user, org),
         'metrics': {
             'active_machines': active_machines,
             'operational_machines': status_counts['operational'],

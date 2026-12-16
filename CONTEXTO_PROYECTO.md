@@ -6,18 +6,21 @@ Documento de referencia para comprender el estado actual del proyecto antes de m
 
 ArcadeX es una aplicación web de administración para la operación de máquinas recreativas y actividades en campo. Es multiempresa, presenta la interfaz en español y mantiene la identidad visual oscura de SaaS.
 
-El estado implementado corresponde a **v0.4 — Fase 4, Smart Routes**:
+El estado implementado localmente corresponde a **v0.5 — Fase 5, cortes y comisiones**:
 
 - Login y sesión JWT conservados de v0.1.
 - Catálogos por empresa de tipos de máquina, zonas, establecimientos y máquinas.
 - Bajas lógicas/reactivación, búsquedas, filtros y paginación.
 - Coordenadas opcionales de establecimientos, captura GPS con permiso del navegador y comisión configurable.
 - Asignación, traslado y retiro de máquinas con historial.
-- Dashboard con conteos reales de catálogos y recorridos; cortes e ingresos permanecen pendientes.
+- Dashboard con conteos operativos y métricas financieras registradas, sin presentar el resultado operativo como utilidad neta.
 - Mapa con establecimientos activos, agrupación, filtros, indicadores y edición de coordenadas sin tablas adicionales.
 - Rutas guardadas, ejecución con paradas históricas, visitas, omisiones, recuperación y consulta de historial.
+- Cortes, comisiones, pagos, reembolsos, gastos y cierres de jornada, vinculables a visitas y recorridos.
 
 El usuario confirmó la migración `0002_operational_catalogs` en Railway y autorizó avanzar desde Fase 3. La migración `e72ba7faa288` solo se probó en SQLite aislado; no se ejecutó en Railway. No se validó concurrencia en PostgreSQL aislado; la aceptación de Fase 4 está pendiente.
+
+La Fase 5 requiere las migraciones `0003_organization_timezone`, `0004_finance_ledger` y `0005_reconcile_finance_schema`. Esta última reconcilia una variante anterior de `0004` solo cuando no contiene operaciones financieras; en caso contrario se detiene para revisión manual. Requiere inspección en línea y procesos escritores detenidos. La zona IANA es configurable mediante `PUT /organization/timezone`, aparece en `GET /auth/me` y se inicia en `America/Mazatlan`; los indicadores de recorridos aún usan UTC. Validación local parcial y aceptación del usuario pendientes; `0005` no se ejecutó en Railway ni se probó concurrencia en PostgreSQL.
 
 ## 2. Mapa del repositorio
 
@@ -30,6 +33,8 @@ El usuario confirmó la migración `0002_operational_catalogs` en Railway y auto
 │   │   ├── maps.py              # Agregación geográfica protegida por empresa
 │   │   ├── routes.py            # Rutas, ejecuciones, visitas e historial
 │   │   ├── route_engine.py      # Cálculo vial y optimización opcionales
+│   │   ├── finance.py           # Operaciones, consultas y cierres financieros
+│   │   ├── finance_models.py    # Modelos y restricciones financieras
 │   │   ├── dependencies.py      # Dependencias reutilizables de identidad y sesión SQL
 │   │   ├── models.py            # Modelos SQLAlchemy de Organization y User
 │   │   ├── db.py                # Engine, Base y sesiones SQLAlchemy
@@ -40,7 +45,10 @@ El usuario confirmó la migración `0002_operational_catalogs` en Railway y auto
 │   │   └── versions/
 │   │       ├── 0001_identity.py # Esquema inicial de organizaciones y usuarios
 │   │       ├── 0002_operational_catalogs.py # Catálogos e historial de asignaciones
-│   │       └── e72ba7faa288_smart_routes.py # Rutas y visitas
+│   │       ├── e72ba7faa288_smart_routes.py # Rutas y visitas
+│   │       ├── 0003_organization_timezone.py # Zona horaria operativa
+│   │       ├── 0004_finance_ledger_finance_ledger.py # Libro financiero
+│   │       └── 0005_reconcile_finance_schema.py # Compatibilidad de esquemas
 │   ├── scripts/
 │   │   └── create_owner.py      # Alta interactiva de empresa y administrador
 │   ├── tests/
@@ -58,6 +66,8 @@ El usuario confirmó la migración `0002_operational_catalogs` en Railway y auto
 │   │   ├── maps.css             # Estilos del mapa y selector
 │   │   ├── routes.jsx           # Constructor y ejecución de recorridos
 │   │   ├── routes.css           # Estilos de Smart Routes
+│   │   ├── finance.jsx          # Captura, consultas y cierres financieros
+│   │   ├── finance.css          # Estilos financieros
 │   │   ├── api.js               # Cliente HTTP común
 │   │   └── style.css            # Sistema visual y responsive
 │   ├── index.html               # Documento inicial en español
@@ -123,18 +133,18 @@ El panel autenticado muestra:
 
 - Organización activa y administrador conectado.
 - Navegación lateral de operación y encabezado `Workspace / Inicio`.
-- Saludo personalizado, versión `v0.4 · Smart Routes` y accesos rápidos a rutas y recorridos.
+- Saludo personalizado, versión v0.5 y accesos rápidos operativos y financieros.
 - Indicadores consultados desde la base: máquinas activas, establecimientos activos, máquinas en mantenimiento y máquinas sin ubicación.
-- Una cuadrícula de próximos módulos (Cortes, Inventario, Mantenimiento y Finanzas), todavía bloqueados.
+- Una cuadrícula de próximos módulos (Inventario, Mantenimiento y Finanzas avanzadas), todavía bloqueados.
 - Pie de página que contrasta el identificador de organización devuelto por el dashboard con la organización de `/auth/me`.
 
-El backend cuenta registros activos por organización y calcula estados operativos y máquinas sin asignación. Visitas e ingresos no se presentan como ceros ni como métricas disponibles.
+El backend calcula indicadores operativos y financieros a partir de registros de la empresa; el dinero recolectado no equivale a ventas ni a utilidad neta.
 
 ### Navegación y módulos anunciados
 
-La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos, Zonas, Mapa y Rutas. Las áreas futuras se conservan como entradas visuales bloqueadas con candado.
+La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos, Zonas, Mapa, Rutas y Cortes. Las áreas futuras se conservan como entradas visuales bloqueadas con candado.
 
-Cortes, inventario de premios/refacciones, reparaciones, ingresos y gastos continúan fuera de alcance. Las comisiones se almacenan por establecimiento, pero aún no se procesan en cortes o finanzas.
+Inventario de premios/refacciones, reparaciones y análisis avanzado de rentabilidad continúan fuera de alcance.
 
 ### ArcadeX Maps
 
@@ -148,6 +158,14 @@ Las rutas guardan paradas únicas ordenadas y puntos opcionales de inicio y reto
 
 El backend consulta OpenRouteService solo si existe `ORS_API_KEY`; envía coordenadas, no códigos ni nombres. El cálculo tiene tiempo de espera y límite de 50 paradas; ante fallos se permite operación manual con línea aproximada identificada. La optimización heurística conserva los extremos, compara tiempos y requiere confirmación. No hay tráfico en tiempo real.
 
+### Cortes y cierres
+
+El módulo Cortes captura operaciones individuales o por visita, registra revisiones sin recolección y muestra historiales, comisiones, pagos, reembolsos, gastos y cierres. Los accesos desde máquinas, establecimientos, mapa y recorridos reutilizan el módulo. Los importes se calculan en backend con `Decimal`, dos decimales y `ROUND_HALF_UP`; se conservan instantáneas de la asignación, establecimiento, máquina y porcentaje. Un corte de cero genera comisión `zero`.
+
+Las operaciones usan identificadores idempotentes, validación multiempresa y transacciones; en PostgreSQL las escrituras financieras se serializan por organización. Los pagos parciales o múltiples no pueden superar el saldo; antes de anular un corte pagado se registra el reembolso explícito. Las anulaciones son ajustes auditados, no eliminación física.
+
+El cierre es único por usuario y fecha operativa, conserva zona y operaciones en una instantánea y requiere confirmar una vista previa vigente. No se modifican operaciones cerradas: sus anulaciones se reflejan en una jornada abierta. Efectivo esperado = cortes netos − pagos y gastos del efectivo recolectado + reembolsos a ese efectivo. Resultado operativo = recolectado − comisiones generadas − todos los gastos; no es utilidad neta. Los indicadores financieros usan la zona de la empresa.
+
 ### Endpoints disponibles
 
 | Método | Ruta | Comportamiento |
@@ -160,6 +178,9 @@ El backend consulta OpenRouteService solo si existe `ORS_API_KEY`; envía coorde
 | `GET`, `POST`, `PUT`, `PATCH` | `/routes` | Rutas multiempresa, paradas ordenadas, bajas y reactivación. |
 | `GET`, `POST` | `/routes/runs`, `/routes/{id}/start`, `/routes/runs/{id}/visits/{id}`, `/routes/runs/{id}/finish` | Historial, instantáneas, transiciones de visita y finalización/cancelación. |
 | `POST` | `/route-engine/calculate`, `/route-engine/optimize` | Cálculo vial y sugerencia opcionales; clave exclusiva del backend. |
+| `GET`, `POST` | `/finance/collections`, `/finance/payments`, `/finance/refunds`, `/finance/expenses`, `/finance/closures` | Consultas y operaciones financieras por empresa; `/docs` detalla los métodos disponibles. |
+| `GET` | `/finance/commissions`, `/finance/closures/preview`, `/finance/visits/{id}/machines` | Comisiones, previsualización de cierre y máquinas durante visitas. |
+| `POST` | `/finance/visits/{id}/reviews` | Registrar revisión de máquina durante una visita. |
 | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `PATCH /{id}` | `/catalogs/machine-types`, `/catalogs/zones`, `/catalogs/locations`, `/catalogs/machines` | CRUD multiempresa. PATCH cambia únicamente `active` para baja lógica/reactivación. Las listas admiten búsqueda, filtro de estado, `limit` y `offset`; ubicaciones filtran por zona y máquinas por tipo/estado operativo. |
 | `POST` | `/catalogs/machines/{id}/assignment` | Asigna una máquina sin ubicación a un establecimiento activo. |
 | `POST` | `/catalogs/machines/{id}/transfer` | Cierra la asignación vigente y crea una nueva, en una operación transaccional. |
@@ -185,9 +206,11 @@ La migración `0001_identity` crea las tablas de identidad:
 - **machines:** código, tipo obligatorio, estado operativo y estado activo/inactivo independiente.
 - **machine_assignments:** historial de asignaciones a establecimientos, fecha inicial/final y motivo de cierre (`transfer` o `withdrawal`).
 
+`0003_organization_timezone` añade la zona operativa; `0004_finance_ledger` añade cortes, comisiones, pagos y asignaciones, reembolsos, categorías y gastos, anulaciones, revisiones de visita, cierres y vínculos únicos de operaciones a cierres. Las restricciones compuestas protegen referencias por organización.
+
 Los cuatro códigos son únicos sin distinción de mayúsculas/minúsculas dentro de la empresa y se almacenan como texto para conservar ceros iniciales. Restricciones compuestas vinculan referencias a la misma empresa. Un índice único parcial permite como máximo una asignación vigente por máquina en PostgreSQL y SQLite.
 
-El modelo expresa que cada usuario pertenece a una organización; el correo es único a nivel global, por lo que un mismo correo no puede asociarse hoy a varias empresas. El rol inicial que crea el script es `owner`; no se implementa una matriz de permisos ni autorización basada en roles.
+El modelo expresa que cada usuario pertenece a una organización; el correo es único a nivel global, por lo que un mismo correo no puede asociarse hoy a varias empresas. El rol inicial que crea el script es `owner`; no se implementa una matriz de permisos ni autorización basada en roles, tampoco para finanzas o cambio de zona.
 
 El estado operativo de máquina usa los identificadores `operational`, `maintenance` y `out_of_service` (etiquetas visibles: Operativa, En mantenimiento y Fuera de servicio). El estado de registro activo/inactivo es independiente. Retirar una máquina cierra su asignación vigente; no la elimina ni la desactiva.
 
