@@ -6,7 +6,7 @@ Documento de referencia para comprender el estado actual del proyecto antes de m
 
 ArcadeX es una aplicación web de administración para la operación de máquinas recreativas y actividades en campo. Es multiempresa, presenta la interfaz en español y mantiene la identidad visual oscura de SaaS.
 
-El estado implementado corresponde a **v0.2 — Fase 2, catálogos operativos**:
+El estado implementado corresponde a **v0.3 — Fase 3, ArcadeX Maps**:
 
 - Login y sesión JWT conservados de v0.1.
 - Catálogos por empresa de tipos de máquina, zonas, establecimientos y máquinas.
@@ -14,8 +14,9 @@ El estado implementado corresponde a **v0.2 — Fase 2, catálogos operativos**:
 - Coordenadas opcionales de establecimientos, captura GPS con permiso del navegador y comisión configurable.
 - Asignación, traslado y retiro de máquinas con historial.
 - Dashboard con conteos reales de los catálogos; visitas, rutas, cortes e ingresos permanecen pendientes.
+- Mapa con establecimientos activos, agrupación, filtros, indicadores y edición de coordenadas sin tablas adicionales.
 
-La migración `0002_operational_catalogs` está integrada y se validó con SQLite aislado. El usuario confirmó que `python -m alembic upgrade head` terminó correctamente en Railway. No se ejecutó una prueba PostgreSQL aislada de concurrencia; la fase no está aprobada por el usuario.
+La migración `0002_operational_catalogs` está integrada y se validó con SQLite aislado. El usuario confirmó su ejecución en Railway y la validación funcional de Fase 2. No se ejecutó una prueba PostgreSQL aislada de concurrencia; la aceptación de Fase 3 está pendiente.
 
 ## 2. Mapa del repositorio
 
@@ -25,6 +26,7 @@ La migración `0002_operational_catalogs` está integrada y se validó con SQLit
 │   ├── app/
 │   │   ├── main.py              # FastAPI: rutas, validación de sesión y dashboard
 │   │   ├── catalogs.py          # API protegida para catálogos y asignaciones
+│   │   ├── maps.py              # Agregación geográfica protegida por empresa
 │   │   ├── dependencies.py      # Dependencias reutilizables de identidad y sesión SQL
 │   │   ├── models.py            # Modelos SQLAlchemy de Organization y User
 │   │   ├── db.py                # Engine, Base y sesiones SQLAlchemy
@@ -47,6 +49,9 @@ La migración `0002_operational_catalogs` está integrada y se validó con SQLit
 │   │   ├── main.jsx             # Aplicación React: login, estado y workspace
 │   │   ├── catalogs.jsx         # CRUD, GPS, asignaciones e historial en interfaz
 │   │   ├── catalogs.css         # Estilos acotados de catálogos
+│   │   ├── maps.jsx             # Mapa, filtros, fichas y edición de coordenadas
+│   │   ├── map-common.jsx       # Proveedores cartográficos y selector reutilizable
+│   │   ├── maps.css             # Estilos del mapa y selector
 │   │   ├── api.js               # Cliente HTTP común
 │   │   └── style.css            # Sistema visual y responsive
 │   ├── index.html               # Documento inicial en español
@@ -65,7 +70,7 @@ Los directorios `node_modules`, `dist`, `.venv`, caches y archivos `.env` son de
 
 ### Tecnologías
 
-- **Frontend:** React 19, JavaScript/JSX, Vite 6, `lucide-react`; aplicación de página única sin biblioteca de enrutamiento.
+- **Frontend:** React 19, JavaScript/JSX, Vite 6, `lucide-react`, Leaflet, React Leaflet y markercluster; aplicación de página única sin biblioteca de enrutamiento.
 - **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy 2 y Alembic.
 - **Persistencia:** PostgreSQL en el uso normal, con driver psycopg. Las pruebas automatizadas sustituyen la conexión por SQLite temporal.
 - **Identidad:** JWT firmado con HS256 y contraseñas verificadas con Argon2.
@@ -112,18 +117,24 @@ El panel autenticado muestra:
 
 - Organización activa y administrador conectado.
 - Navegación lateral de operación y encabezado `Workspace / Inicio`.
-- Saludo personalizado, versión `v0.2 · Fase 2` y mensaje de catálogos disponibles.
+- Saludo personalizado, versión `v0.3 · ArcadeX Maps` y mensaje de catálogos disponibles.
 - Indicadores consultados desde la base: máquinas activas, establecimientos activos, máquinas en mantenimiento y máquinas sin ubicación.
-- Una cuadrícula de próximos módulos (Mapa, Rutas, Cortes, Inventario, Mantenimiento y Finanzas), todavía bloqueados.
+- Una cuadrícula de próximos módulos (Rutas, Cortes, Inventario, Mantenimiento y Finanzas), todavía bloqueados.
 - Pie de página que contrasta el identificador de organización devuelto por el dashboard con la organización de `/auth/me`.
 
 El backend cuenta registros activos por organización y calcula estados operativos y máquinas sin asignación. Visitas e ingresos no se presentan como ceros ni como métricas disponibles.
 
 ### Navegación y módulos anunciados
 
-La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos y Zonas. Todas abren el panel de catálogos correspondiente; las áreas futuras se conservan como entradas visuales bloqueadas con candado, no como rutas.
+La navegación habilita Inicio, Máquinas, Tipos de máquina, Establecimientos, Zonas y Mapa. Las áreas futuras se conservan como entradas visuales bloqueadas con candado.
 
-Mapa, visitas/rutas, cortes, inventario de premios/refacciones, reparaciones, ingresos y gastos continúan fuera de alcance. Las comisiones se almacenan por establecimiento, pero aún no se procesan en cortes o finanzas.
+Visitas/rutas, cortes, inventario de premios/refacciones, reparaciones, ingresos y gastos continúan fuera de alcance. Las comisiones se almacenan por establecimiento, pero aún no se procesan en cortes o finanzas.
+
+### ArcadeX Maps
+
+Los indicadores muestran totales generales de empresa; la búsqueda y filtros restringen establecimientos y máquinas coincidentes sin alterar sus totales ni el color del marcador. Rojo prevalece sobre amarillo y turquesa; gris representa ausencia de máquinas. Solo se incluyen asignaciones vigentes de máquinas y establecimientos activos. Las ubicaciones sin coordenadas se consultan en el panel y no generan marcadores. GPS, selección en mapa y entrada manual permiten capturar coordenadas; guardar una edición solicita confirmación y utiliza el CRUD existente. La cartografía y su privacidad se describen en README.
+
+La vista utiliza métricas compactas, controles accesibles con iconos y panel plegable en móvil. Los clusters muestran el número de establecimientos y toman el color más crítico de sus marcadores; el panel destaca la selección e indica el estado resumido de cada establecimiento.
 
 ### Endpoints disponibles
 
@@ -133,6 +144,7 @@ Mapa, visitas/rutas, cortes, inventario de premios/refacciones, reparaciones, in
 | `POST` | `/auth/login` | Público. Recibe correo/contraseña y devuelve `access_token` y `token_type`. |
 | `GET` | `/auth/me` | Requiere Bearer JWT. Devuelve identidad, rol y organización, nunca el hash de contraseña. |
 | `GET` | `/dashboard` | Requiere Bearer JWT. Devuelve `organization_id`, módulos disponibles/planeados e indicadores operativos reales. |
+| `GET` | `/maps/locations` | Requiere Bearer JWT. Devuelve ubicaciones activas sin paginación, agregaciones generales, máquinas vigentes, zonas y tipos; admite `search`, `zone_id`, `machine_type_id` y `operational_status`. |
 | `GET`, `POST`, `GET /{id}`, `PUT /{id}`, `PATCH /{id}` | `/catalogs/machine-types`, `/catalogs/zones`, `/catalogs/locations`, `/catalogs/machines` | CRUD multiempresa. PATCH cambia únicamente `active` para baja lógica/reactivación. Las listas admiten búsqueda, filtro de estado, `limit` y `offset`; ubicaciones filtran por zona y máquinas por tipo/estado operativo. |
 | `POST` | `/catalogs/machines/{id}/assignment` | Asigna una máquina sin ubicación a un establecimiento activo. |
 | `POST` | `/catalogs/machines/{id}/transfer` | Cierra la asignación vigente y crea una nueva, en una operación transaccional. |
@@ -232,15 +244,16 @@ El script de alta solicita empresa, administrador, correo y contraseña por cons
 6. Aislamiento de catálogos, búsqueda, códigos con ceros iniciales y referencias entre empresas.
 7. Validación de coordenadas/comisión y dependencias de zona/reactivación.
 8. Estados de máquina, asignación/traslado/retiro, historial, restricciones de baja e indicadores reales.
+9. Mapa: filtros combinados, aislamiento, más de 100 ubicaciones, máquinas sin asignar, traslados y baja.
 
 Verificación realizada durante este análisis:
 
-- Backend: `8 passed` en pytest contra SQLite aislado.
+- Backend: `9 passed` en pytest contra SQLite aislado.
 - Frontend: `npm run build` completó correctamente con Vite.
 - La migración 0002 completó upgrade/downgrade/re-upgrade y `alembic check` en SQLite aislado. SQLite no pudo reflejar los índices por expresión durante la comparación automática.
 - Pytest emitió una advertencia deprecatoria de Starlette sobre el uso de httpx con su `TestClient`; no impidió las pruebas.
 
-El usuario confirmó la aplicación exitosa de la migración en Railway; esta sesión no consultó directamente la base. No se probó PostgreSQL aislado para concurrencia. La compilación no sustituye pruebas de interacción en navegador; Playwright no pudo abrir el sitio porque no está instalado su navegador Chromium. GPS requiere permiso del usuario.
+El usuario confirmó la aplicación exitosa de la migración en Railway; esta sesión no consultó directamente la base. No se probó PostgreSQL aislado para concurrencia. Navegador integrado: pruebas locales con API y GPS simulados, captura de coordenadas y vista móvil; no sustituyen GPS físico, proveedor real ni pruebas integrales. GPS requiere permiso del usuario.
 
 ## 9. Límites y puntos de atención para siguientes cambios
 

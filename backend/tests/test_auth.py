@@ -190,6 +190,63 @@ def test_machine_assignment_transfer_withdrawal_and_real_metrics(seeded):
     assert dashboard['active_locations']==3
 
 
+def test_maps_filters_counts_transfers_and_tenant_isolation(seeded):
+    from app.models import Location
+    with SessionLocal() as db:
+        org=Organization(name='Empresa mapa')
+        other=Organization(name='Empresa mapa externa')
+        db.add_all([org,other]);db.flush()
+        db.add_all([
+            User(organization_id=org.id,name='Mapa',email='map@example.com',password_hash=hash_password('valid-password-123')),
+            User(organization_id=other.id,name='Externo',email='other-map@example.com',password_hash=hash_password('valid-password-123')),
+        ])
+        db.add_all([Location(organization_id=org.id,code=f'BULK-{n:03}',name='Sin coordenadas',commission_percent=0) for n in range(101)])
+        db.add(Location(organization_id=other.id,code='SECRET',name='Otro negocio',commission_percent=0))
+        db.commit()
+    def headers(email):
+        response=client.post('/auth/login',json={'email':email,'password':'valid-password-123'})
+        assert response.status_code==200
+        return {'Authorization':'Bearer '+response.json()['access_token']}
+    h=headers('map@example.com')
+    assert client.get('/maps/locations').status_code==401
+    assert client.get('/maps/locations',headers=headers('other-map@example.com')).json()['metrics']['active_locations']==1
+    zone=client.post('/catalogs/zones',headers=h,json={'code':'Z','name':'Zona'}).json()
+    kind=client.post('/catalogs/machine-types',headers=h,json={'code':'T','name':'Arcade'}).json()
+    loc=client.post('/catalogs/locations',headers=h,json={
+        'code':'MAP','name':'Local mapa','zone_id':zone['id'],'latitude':19.4,'longitude':-99.1,'commission_percent':5
+    }).json()
+    target=client.post('/catalogs/locations',headers=h,json={'code':'NEXT','name':'Destino','commission_percent':0}).json()
+    m1=client.post('/catalogs/machines',headers=h,json={'code':'A-01','machine_type_id':kind['id']}).json()
+    m2=client.post('/catalogs/machines',headers=h,json={
+        'code':'A-02','machine_type_id':kind['id'],'operational_status':'maintenance'
+    }).json()
+    assert client.post(f"/catalogs/machines/{m1['id']}/assignment",headers=h,json={'location_id':loc['id']}).status_code==201
+    assert client.post(f"/catalogs/machines/{m2['id']}/assignment",headers=h,json={'location_id':loc['id']}).status_code==201
+    unassigned=client.post('/catalogs/machines',headers=h,json={'code':'FREE','machine_type_id':kind['id']})
+    assert unassigned.status_code==201
+    data=client.get('/maps/locations',headers=h).json()
+    assert len(data['items'])==103
+    assert data['metrics']['geolocated_locations']==1
+    assert data['metrics']['pending_locations']==102
+    assert data['metrics']['installed_machines']==2
+    assert data['metrics']['unassigned_machines']==1
+    assert all(item['code']!='SECRET' for item in data['items'])
+    filtered=client.get('/maps/locations',headers=h,params={
+        'search':'A-02','zone_id':zone['id'],'machine_type_id':kind['id'],'operational_status':'maintenance'
+    }).json()['items']
+    assert len(filtered)==1 and filtered[0]['id']==loc['id']
+    assert filtered[0]['total_machines']==2 and filtered[0]['filtered_machines']==1
+    assert filtered[0]['matched_machine_ids']==[m2['id']]
+    assert client.get('/maps/locations',headers=h,params={'operational_status':'invalid'}).status_code==422
+    assert client.post(f"/catalogs/machines/{m2['id']}/transfer",headers=h,json={'location_id':target['id']}).status_code==200
+    moved=client.get('/maps/locations',headers=h,params={'search':'A-02'}).json()['items']
+    assert len(moved)==1 and moved[0]['id']==target['id']
+    assert client.post(f"/catalogs/machines/{m2['id']}/withdraw",headers=h).status_code==200
+    assert client.get('/maps/locations',headers=h).json()['metrics']['unassigned_machines']==2
+    assert client.patch(f"/catalogs/locations/{target['id']}",headers=h,json={'active':False}).status_code==200
+    assert all(item['id']!=target['id'] for item in client.get('/maps/locations',headers=h).json()['items'])
+
+
 def test_suspended_company_invalidates_existing_token(seeded):
     from uuid import UUID
     headers=login(2)

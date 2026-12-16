@@ -1,6 +1,6 @@
-# ArcadeX v0.1 — Infraestructura e identidad
+# ArcadeX v0.3 — Catálogos y ArcadeX Maps
 
-Sistema de administración de máquinas recreativas y operaciones en campo. Esta entrega contiene una base funcional de autenticación, empresas y dashboard inicial, sin datos simulados ni módulos operativos todavía.
+Sistema multiempresa de administración de máquinas recreativas, catálogos, asignaciones y visualización geográfica.
 
 ## Requisitos
 
@@ -48,7 +48,9 @@ npm run dev
 
 Abre http://localhost:5173 e inicia sesión con el correo y contraseña creados anteriormente. `VITE_API_URL` debe apuntar a la API, no a PostgreSQL.
 
-## 3. API inicial
+ArcadeX Maps usa Leaflet y teselas de OpenStreetMap con atribución. Opcionalmente se puede configurar otro proveedor al compilar con `VITE_MAP_TILE_URL` (plantilla `{z}/{x}/{y}`), `VITE_MAP_TILE_ATTRIBUTION` y `VITE_MAP_TILE_NAME`. Las dos primeras deben estar definidas para habilitarlo. El proveedor debe permitir el uso previsto y su atribución debe ser correcta. Las teselas revelan la IP y el área visualizada al proveedor; no se envían nombres, códigos ni datos comerciales. GPS requiere permiso y un contexto seguro del navegador.
+
+## 3. API principal
 
 | Método | Ruta        | Acceso                       |
 | ------- | ----------- | ---------------------------- |
@@ -56,6 +58,7 @@ Abre http://localhost:5173 e inicia sesión con el correo y contraseña creados 
 | POST    | /auth/login | Correo y contraseña         |
 | GET     | /auth/me    | JWT Bearer                   |
 | GET     | /dashboard  | JWT Bearer                   |
+| GET     | /maps/locations | JWT Bearer; mapa, filtros y métricas por empresa |
 
 Se deriva la empresa del usuario autenticado, no de parámetros enviados por el cliente. Una empresa desactivada no puede iniciar sesión ni utilizar un token existente. Las futuras consultas operativas deberán filtrar por `organization_id` y contar con pruebas de aislamiento.
 
@@ -68,7 +71,7 @@ Desde `backend`:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Las pruebas usan una base SQLite temporal aislada y no necesitan PostgreSQL. Cubren salud, credenciales inválidas, protección de rutas, identidad de dos empresas y suspensión. No reemplazan las pruebas de integración contra PostgreSQL.
+Las pruebas usan SQLite temporal aislado y cubren identidad, catálogos y mapa multiempresa. No reemplazan las pruebas de integración contra PostgreSQL.
 
 ## 5. Railway (después de validar localmente)
 
@@ -81,10 +84,9 @@ Las pruebas usan una base SQLite temporal aislada y no necesitan PostgreSQL. Cub
 
 - Una cuenta de correo pertenece a una empresa (correo único global). Se puede extender a membresías múltiples posteriormente.
 - JWT de acceso de 60 minutos por defecto, guardado en `sessionStorage` para conservar la sesión al recargar una pestaña; el cierre local elimina el token del navegador, pero no lo revoca en el servidor. No hay refresh token. Para producción, revisar estrategia de sesión y mitigación XSS.
-- UI oscura responsive, todavía no PWA ni modo offline. Los módulos futuros están visiblemente bloqueados. Dashboard sin métricas inventadas.
-- No hay administración de usuarios desde UI, mapas, rutas, cortes, ni catálogo de máquinas todavía.
-- Backend validado con cinco pruebas automatizadas en SQLite. No se verificó contra PostgreSQL real, Railway ni navegador. No fue posible instalar paquetes npm en el entorno de generación (caché sin dependencias); por ello no se incluye lockfile ni se confirma la compilación de frontend. Ejecuta npm install y npm run build localmente para verificar y conserva el lockfile generado.
+- UI oscura responsive, todavía no PWA ni modo offline. Rutas, cortes y finanzas siguen bloqueados.
+- No hay administración de usuarios desde UI. Las limitaciones de validación constan en el contexto y el roadmap.
 
 ## Próxima fase
 
-Catálogos de tipos de máquinas, zonas, establecimientos (coordenadas), máquinas enumeradas y asignaciones con historial. Después se integra el mapa y la creación manual de rutas. Los acuerdos de comisión y la disponibilidad de contadores físicos se definirán con el usuario real antes de construir los cortes.
+La Fase 4 sigue planificada y no se inicia sin autorización. Las reglas de comisión y contadores físicos se definirán antes de construir los cortes.

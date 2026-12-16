@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {ArrowDownToLine, ArrowLeftRight, CircleCheck, CircleOff, Crosshair, History, MapPin, Pencil, Plus, Search, X} from 'lucide-react';
 import {api} from './api';
+import {CoordinatePicker} from './map-common';
 
 const pageSize = 25;
 const catalogTabs = [
@@ -39,7 +40,7 @@ function ActionButton({icon: Icon, label, code, onClick, disabled, danger}) {
   </button>;
 }
 
-export function Catalogs({token, initialTab, onDataChanged}) {
+export function Catalogs({token, initialTab, onDataChanged, initialLocation, onLocationSaved}) {
   const tab = initialTab;
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
@@ -68,6 +69,23 @@ export function Catalogs({token, initialTab, onDataChanged}) {
   const noun = currentTab[0] === 'machines' ? 'máquina' :
     currentTab[0] === 'machine-types' ? 'tipo de máquina' :
       currentTab[0] === 'locations' ? 'establecimiento' : 'zona';
+
+  useEffect(() => {
+    if (tab !== 'locations' || !initialLocation) return;
+    if (initialLocation.id) {
+      let active = true;
+      api(`/catalogs/locations/${initialLocation.id}`, {token}).then(item => {
+        if (active) startEdit(item);
+      }).catch(e => { if (active) setError(e.message); });
+      return () => { active = false; };
+    }
+    if (initialLocation.create) {
+      setForm({...emptyForms.locations, latitude: initialLocation.latitude ?? '', longitude: initialLocation.longitude ?? ''});
+    } else if (initialLocation.search) {
+      setSearch(initialLocation.search);
+      setSearchText(initialLocation.search);
+    }
+  }, [tab, token, initialLocation]);
 
   useEffect(() => {
     let active = true;
@@ -174,6 +192,10 @@ export function Catalogs({token, initialTab, onDataChanged}) {
       setEditingId(null);
       setNotice(editingId ? 'Cambios guardados.' : 'Registro creado.');
       onDataChanged();
+      if (tab === 'locations' && onLocationSaved && initialLocation?.create) {
+        onLocationSaved();
+        return;
+      }
       await reloadLookups();
       await reloadItems();
     } catch (e) {
@@ -358,6 +380,7 @@ export function Catalogs({token, initialTab, onDataChanged}) {
             <Crosshair size={16}/>{gpsBusy ? 'Obteniendo…' : 'Usar GPS'}
           </button>
         </div>
+        <div className="catalog-field-wide"><CoordinatePicker latitude={form.latitude} longitude={form.longitude} onChange={([latitude, longitude]) => setForm(current => ({...current, latitude, longitude}))}/></div>
         <label className="catalog-field">Comisión (%)
           <input required type="number" min="0" max="100" step="0.01" value={form.commission_percent} onChange={e => updateField('commission_percent', e.target.value)} />
         </label>

@@ -5,10 +5,11 @@ from sqlalchemy import func, select
 from .catalogs import router as catalogs_router
 from .config import get_settings
 from .dependencies import Db, Identity, denied
+from .maps import router as maps_router
 from .models import Location, Machine, MachineAssignment, MachineType, Organization, User, Zone
 from .security import DUMMY_HASH, issue_token, verify_password
 
-app = FastAPI(title='ArcadeX API', version='0.2.0')
+app = FastAPI(title='ArcadeX API', version='0.3.0')
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -17,6 +18,7 @@ app.add_middleware(
     allow_headers=['Authorization', 'Content-Type'],
 )
 app.include_router(catalogs_router)
+app.include_router(maps_router)
 
 class LoginRequest(BaseModel):
     email: EmailStr
@@ -29,7 +31,7 @@ class TokenResponse(BaseModel):
 
 @app.get('/health')
 def health():
-    return {'status':'ok','version':'0.2.0'}
+    return {'status':'ok','version':'0.3.0'}
 
 @app.post('/auth/login', response_model=TokenResponse)
 def login(data: LoginRequest, db: Db):

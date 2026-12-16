@@ -4,18 +4,19 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 
 ## Estado actual
 
-* Línea base: v0.1 — Identidad y acceso.
+* Línea actual: v0.3 — ArcadeX Maps.
 * Fase 1: implementada; instalación local del frontend y configuración de PostgreSQL en Railway reportadas por el usuario. Validación integral contra Railway pendiente de confirmación.
-* Fase 2: implementación v0.2 integrada localmente; pruebas SQLite y build frontend ejecutados. El usuario confirmó que la migración terminó correctamente en Railway; la validación funcional PostgreSQL y aceptación de la fase siguen pendientes.
-* Fases 3–10: planificadas; no implementadas según la línea base.
+* Fase 2: validación funcional confirmada por el usuario; migración Railway confirmada. Persisten las limitaciones técnicas indicadas abajo.
+* Fase 3: implementación local v0.3 en validación; aceptación del usuario pendiente.
+* Fases 4–10: planificadas.
 
 ## Fases
 
 | Fase      | Alcance principal                                                                                       | Estado                                                                       |
 | --------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | 1 · v0.1 | Infraestructura, organizaciones, usuarios, autenticación y workspace inicial                           | Implementada; validación local parcial                                      |
-| 2 · v0.2 | Tipos, zonas, establecimientos, máquinas, asignaciones e indicadores operativos                        | Implementada; migración Railway confirmada por usuario; validación parcial |
-| 3         | ArcadeX Maps: mapa, marcadores por establecimiento, fichas, filtros y selección de coordenadas         | Planificada                                                                  |
+| 2 · v0.2 | Tipos, zonas, establecimientos, máquinas, asignaciones e indicadores operativos                        | Validación funcional confirmada por usuario; límites técnicos pendientes |
+| 3 · v0.3 | ArcadeX Maps: mapa, marcadores por establecimiento, fichas, filtros y selección de coordenadas         | Implementada localmente; aceptación y validación integral pendientes |
 | 4         | Smart Routes: rutas configurables, orden de paradas, estimación de trayectos y visitas                 | Planificada                                                                  |
 | 5         | Cortes, recolección de efectivo, comisiones, gastos y cierre de jornada                                | Planificada                                                                  |
 | 6         | Dashboard financiero, rentabilidad por máquina/ubicación/zona, recuperación de inversión y reportes | Planificada                                                                  |
@@ -26,7 +27,7 @@ Propósito: controlar el alcance y avance real del producto. Las reglas de traba
 
 El orden y la numeración de versiones futuras pueden ajustarse con autorización del usuario. Las funcionalidades avanzadas son propuestas, no compromisos cerrados. El sistema se orienta a equipos y actividades legalmente permitidos.
 
-## Próxima entrega: Fase 2 — Catálogos operativos
+## Fase 2 — Catálogos operativos
 
 * Migración incremental: machine_types, zones, locations, machines, machine_assignments.
 * CRUD, bajas lógicas, reactivación, búsquedas, filtros y validación de dependencias de los cuatro catálogos.
@@ -43,9 +44,7 @@ El orden y la numeración de versiones futuras pueden ajustarse con autorizació
 * [ ] CRUD, GPS, traslados, retiros e historial funcionales.
 * [ ] Duplicados, dependencias, acceso cruzado y concurrencia verificados; restricciones específicas probadas en PostgreSQL aislado o limitaciones documentadas.
 * [X] Dashboard consultando datos reales; compilación frontend y pruebas backend verificadas en local.
-* [ ] Documentación técnica actualizada y validación del usuario registrada.
-
-No iniciar la Fase 3 hasta que el usuario apruebe avanzar.
+* [X] Documentación técnica y validación funcional del usuario registradas.
 
 ## Avance actual de Fase 2
 
@@ -55,7 +54,14 @@ No iniciar la Fase 3 hasta que el usuario apruebe avanzar.
 * Aislamiento por empresa aplicado a consultas y referencias; constraints compuestas y unicidad parcial añadidas en la migración `0002_operational_catalogs`.
 * Dashboard consulta conteos de catálogos y estados actuales; rutas/visitas e ingresos siguen pendientes.
 * Verificación local: 8 pruebas backend pasaron en SQLite aislado, la migración 0002 completó upgrade/downgrade/re-upgrade y `npm run build` pasó. No se validó GPS en navegador ni se ejecutó prueba PostgreSQL aislada; SQLite no refleja los índices por expresión en `alembic check`.
-* El usuario confirmó que `python -m alembic upgrade head` terminó correctamente en Railway. Esta sesión no consultó directamente la base. La fase no está aprobada por el usuario; no comenzar Fase 3.
+* El usuario confirmó la migración en Railway y la validación funcional de Fase 2. Esta sesión no consultó directamente la base.
+
+## Avance de Fase 3
+
+* Mapa Leaflet/OpenStreetMap, agrupación, filtros, métricas multiempresa, fichas y captura de coordenadas integrados sin migración nueva.
+* Ajuste visual: indicadores compactos, clusters semánticos, controles con iconos y panel responsive de establecimientos.
+* 9 pruebas backend en SQLite y build frontend correctos; navegador local con API y GPS simulados comprobó captura y vista móvil. La aceptación del usuario y las comprobaciones integrales con datos reales quedan pendientes.
+* No se validaron concurrencia ni restricciones específicas en PostgreSQL aislado; SQLite no las sustituye. GPS físico, proveedor real y pruebas móviles integrales requieren verificación adicional.
 
 ## Deuda técnica conocida
 
